@@ -17,7 +17,11 @@ L'isolation est faite **côté serveur** : un responsable ne peut techniquement 
 
 ---
 
-## Déploiement (≈ 20 minutes, gratuit)
+## Déploiement « Workers » (méthode actuelle de Cloudflare — à privilégier)
+
+Le dépôt contient `wrangler.jsonc` et `src/worker.js`. Dans `wrangler.jsonc`, remplacez `COLLEZ-ICI-LID-DE-VOTRE-BASE-D1` par l'identifiant (Database ID) de votre base D1, et gardez `"name"` identique au nom de votre projet Cloudflare. Commande de déploiement : `npx wrangler deploy`. Les trois secrets (`ACCESS_CODE`, `ADMIN_PASSWORD`, `SESSION_SECRET`) se règlent dans *Settings → Variables and Secrets* du projet. La liaison D1 est déjà définie dans le fichier.
+
+## Déploiement « Pages » (ancienne méthode, ≈ 20 minutes, gratuit)
 
 ### Ce qu'il vous faut
 - Un compte gratuit sur https://dash.cloudflare.com
@@ -89,4 +93,6 @@ Mots de passe chiffrés (PBKDF2), sessions signées en cookie sécurisé, blocag
 public/            site (index.html, app.js, style.css, _headers)
 functions/api/     serveur (API, comptes, isolation des projets)
 schema.sql         structure de la base de données
+src/worker.js      point d'entrée Workers
+wrangler.jsonc     configuration Workers
 ```
