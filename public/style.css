@@ -158,3 +158,38 @@ html[dir="rtl"] .brand small{font-family:"Segoe UI",Tahoma,Arial,sans-serif}
 @media(max-width:640px){
   html[dir="rtl"] .tbl.resp td{text-align:right}
 }
+
+/* ===== Logo ===== */
+.logo-img{width:42px;height:42px;border-radius:10px;background:#fff;padding:3px;object-fit:contain;flex-shrink:0}
+.login .logo-big{display:block;width:130px;height:auto;margin:0 auto .5rem}
+.login .tete h1{font-size:1.35rem}
+
+/* ===== Messages d'information ===== */
+.ok-box{background:var(--ok-soft);color:var(--ok);padding:.8rem 1rem;border-radius:8px;margin-top:.8rem}
+.danger-card{border-color:var(--bad);background:#fff7f6;margin-bottom:1rem}
+.danger-card h3{color:var(--bad)}
+.danger-box{background:var(--bad-soft);color:var(--bad)}
+.danger-box p,.alerte p{margin:.35rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.as-btn{width:100%;cursor:pointer;text-align:start;font:inherit;color:inherit;align-items:center}
+.as-btn:hover{border-color:var(--brand-2)}
+
+/* ===== Remarques : conversation bureau / responsable ===== */
+.chat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+.chat-legend{display:flex;gap:.5rem 1.2rem;flex-wrap:wrap;align-items:center;padding:.6rem 1rem;background:#f3eee2;border-bottom:1px solid var(--line);font-size:.85rem}
+.chat-list{display:flex;flex-direction:column;gap:10px;padding:1rem;max-height:60vh;min-height:140px;overflow-y:auto;background:#faf6ec}
+.chat-list .vide{padding:1.5rem 0}
+.daysep{text-align:center;margin:.4rem 0}
+.daysep span{display:inline-block;background:#e9e3d6;color:var(--muted);font-size:.78rem;padding:.1rem .8rem;border-radius:99px}
+.msg{max-width:80%;padding:.55rem .8rem;border-radius:14px;border:1px solid transparent;position:relative}
+.msg.mine{margin-inline-start:auto;border-end-end-radius:4px}
+.msg.other{margin-inline-end:auto;border-end-start-radius:4px}
+.msg.bureau{background:var(--accent-soft);border-color:#e8b99c}
+.msg.resp{background:#d9eeec;border-color:#a9d3cf}
+.msg-head{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;font-size:.82rem}
+.msg-head time{color:var(--muted);font-size:.76rem}
+.msg-body{margin-top:.25rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg-del{margin-inline-start:auto;background:none;border:0;color:var(--muted);cursor:pointer;font-size:.8rem;padding:0 .2rem}
+.msg-del:hover{color:var(--bad)}
+.chat-compose{display:flex;gap:.6rem;align-items:flex-end;padding:.8rem 1rem;border-top:1px solid var(--line);background:var(--card)}
+.chat-compose textarea{min-height:48px;max-height:160px;flex:1}
+@media(max-width:560px){.msg{max-width:92%}.chat-compose{flex-direction:column;align-items:stretch}}

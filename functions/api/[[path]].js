@@ -81,6 +81,7 @@ const SECTIONS = {
       montant: { t: 'n', min: 0.01, req: 1, label: 'Montant' },
       date: { t: 'd', label: 'Date' },
       justificatif: { t: 's', max: 500, label: 'Justificatif' },
+      justificatif_url: { t: 'u', label: 'Lien du justificatif' },
     },
   },
   documents: {
@@ -331,20 +332,101 @@ async function loadProject(env, id, s) {
 }
 
 function deleteProjectStatements(env, id) {
-  return ['activites', 'finances', 'documents', 'equipe', 'journal', 'commentaires']
+  return ['activites', 'finances', 'documents', 'equipe', 'journal', 'commentaires', 'demandes_suppression']
     .map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE project_id=?`).bind(id))
     .concat([env.DB.prepare('DELETE FROM projects WHERE id=?').bind(id)]);
 }
+async function removeFile(env, key) {
+  if (!key || !env.FILES) return;
+  try {
+    await env.FILES.delete(key);
+  } catch {
+    /* ignoré */
+  }
+}
 async function deleteProjectFiles(env, id) {
   if (!env.FILES) return;
-  const { results } = await env.DB.prepare('SELECT r2_key FROM documents WHERE project_id=? AND r2_key IS NOT NULL').bind(id).all();
-  for (const r of results) {
-    try {
-      await env.FILES.delete(r.r2_key);
-    } catch {
-      /* ignoré */
-    }
+  for (const t of ['documents', 'finances']) {
+    const { results } = await env.DB.prepare(`SELECT r2_key FROM ${t} WHERE project_id=? AND r2_key IS NOT NULL`).bind(id).all();
+    for (const r of results) await removeFile(env, r.r2_key);
   }
+}
+
+// Enregistre un fichier dans R2 (après contrôle de taille et de type)
+async function storeFile(env, projectId, file) {
+  if (!file || typeof file === 'string' || !file.name) return { error: 'Aucun fichier reçu.', status: 400 };
+  if (file.size > MAX_FILE) return { error: 'Fichier trop volumineux (maximum 15 Mo).', status: 413 };
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (!MIME[ext]) return { error: 'Type de fichier non autorisé (PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP).', status: 400 };
+  const key = `p${projectId}/${crypto.randomUUID()}.${ext}`;
+  await env.FILES.put(key, await file.arrayBuffer());
+  return { r2_key: key, nom_fichier: file.name.slice(0, 200), taille: file.size, mime: MIME[ext] };
+}
+
+// Lit le corps d'une requête : JSON, ou formulaire avec fichier (multipart) si withFile
+async function readBody(request, withFile) {
+  const ct = request.headers.get('Content-Type') || '';
+  if (withFile && ct.includes('multipart/form-data')) {
+    let form;
+    try {
+      form = await request.formData();
+    } catch {
+      return null;
+    }
+    const body = {};
+    let file = null;
+    for (const [k, v] of form.entries()) {
+      if (typeof v === 'string') body[k] = v;
+      else if (k === 'file' && v.name) file = v;
+    }
+    return { body, file };
+  }
+  const body = await readJson(request);
+  return body ? { body, file: null } : null;
+}
+
+async function sha256hex(str) {
+  const d = await crypto.subtle.digest('SHA-256', enc.encode(str));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------- E-mails (réinitialisation du mot de passe) ---------- */
+const escH = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mailReady = (env) => !!(env.MAIL_FROM && (env.BREVO_API_KEY || env.RESEND_API_KEY));
+
+async function sendMail(env, { to, toName, subject, html, text }) {
+  const fromName = env.MAIL_FROM_NAME || 'Nissae Souss';
+  let res;
+  if (env.BREVO_API_KEY) {
+    res = await fetch(env.MAIL_API_URL || 'https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ sender: { name: fromName, email: env.MAIL_FROM }, to: [{ email: to, name: toName }], subject, htmlContent: html, textContent: text }),
+    });
+  } else {
+    res = await fetch(env.MAIL_API_URL || 'https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: `${fromName} <${env.MAIL_FROM}>`, to: [to], subject, html, text }),
+    });
+  }
+  if (!res.ok) throw new Error('Envoi e-mail refusé (' + res.status + ') : ' + (await res.text()).slice(0, 300));
+}
+
+function resetEmail(lang, nom, link) {
+  const ar = lang === 'ar';
+  const subject = ar ? 'نساء سوس — إعادة تعيين كلمة المرور' : 'Nissae Souss — Réinitialisation de votre mot de passe';
+  const text = ar
+    ? `مرحبًا ${nom}،\n\nلقد طلبت إعادة تعيين كلمة المرور الخاصة بك في منصة تتبع مشاريع جمعية نساء سوس.\nاضغط على الرابط التالي (صالح لمدة ساعة واحدة):\n${link}\n\nإذا لم تكن أنت من قدّم هذا الطلب، تجاهل هذه الرسالة وستبقى كلمة المرور كما هي.`
+    : `Bonjour ${nom},\n\nVous avez demandé à réinitialiser votre mot de passe pour le suivi des projets de l’association Nissae Souss.\nCliquez sur ce lien (valable 1 heure) :\n${link}\n\nSi vous n’êtes pas à l’origine de cette demande, ignorez simplement ce message : votre mot de passe ne sera pas modifié.`;
+  const btn = ar ? 'إعادة تعيين كلمة المرور' : 'Réinitialiser mon mot de passe';
+  const html = `<div dir="${ar ? 'rtl' : 'ltr'}" style="font-family:Arial,Tahoma,sans-serif;font-size:16px;color:#1f2a2a;line-height:1.6">
+<p>${ar ? `مرحبًا ${escH(nom)}،` : `Bonjour ${escH(nom)},`}</p>
+<p>${ar ? 'لقد طلبت إعادة تعيين كلمة المرور الخاصة بك في منصة تتبع مشاريع جمعية نساء سوس.' : 'Vous avez demandé à réinitialiser votre mot de passe pour le suivi des projets de l’association Nissae Souss.'}</p>
+<p><a href="${escH(link)}" style="display:inline-block;background:#0f4c4a;color:#ffffff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">${btn}</a></p>
+<p style="font-size:14px;color:#6b7473">${ar ? 'الرابط صالح لمدة ساعة واحدة. إذا لم تكن أنت من قدّم هذا الطلب، تجاهل هذه الرسالة.' : 'Ce lien est valable 1 heure. Si vous n’êtes pas à l’origine de cette demande, ignorez ce message.'}</p>
+</div>`;
+  return { subject, text, html };
 }
 
 const LIST_SQL = `
@@ -352,7 +434,8 @@ SELECT p.*, u.nom AS proprietaire,
  (SELECT COALESCE(SUM(montant),0) FROM finances f WHERE f.project_id=p.id AND f.type='depense') AS depenses,
  (SELECT COALESCE(SUM(montant),0) FROM finances f WHERE f.project_id=p.id AND f.type='recette') AS recettes,
  (SELECT COUNT(*) FROM activites a WHERE a.project_id=p.id) AS nb_activites,
- (SELECT COUNT(*) FROM documents d WHERE d.project_id=p.id) AS nb_documents
+ (SELECT COUNT(*) FROM documents d WHERE d.project_id=p.id) AS nb_documents,
+ (SELECT statut FROM demandes_suppression q WHERE q.project_id=p.id ORDER BY q.id DESC LIMIT 1) AS demande_statut
 FROM projects p JOIN users u ON u.id=p.user_id`;
 
 /* ---------- Gestionnaire principal ---------- */
@@ -438,6 +521,65 @@ export async function onRequest(context) {
       return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
     }
 
+    if (route === 'config' && method === 'GET') {
+      return json({ reset: mailReady(env), fichiers: !!env.FILES });
+    }
+
+    if (route === 'forgot-password' && method === 'POST') {
+      if (!mailReady(env)) return fail(503, 'L’envoi d’e-mails n’est pas configuré. Contactez le bureau pour réinitialiser votre mot de passe.');
+      const key = 'reset:' + ip;
+      const c = await env.DB.prepare('SELECT COUNT(*) AS c FROM tentatives WHERE ip=? AND ts>?').bind(key, Date.now() - 15 * 60 * 1000).first();
+      if ((c?.c || 0) >= 5) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
+      const b = await readJson(request);
+      if (!b) return fail(400, 'Requête invalide.');
+      const email = String(b.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return fail(400, 'Adresse e-mail invalide.');
+      await recordFail(env.DB, key);
+      const user = await env.DB.prepare('SELECT id, nom, email FROM users WHERE email=?').bind(email).first();
+      if (user) {
+        await env.DB.prepare('DELETE FROM reset_tokens WHERE expires_at<?').bind(Date.now() - 24 * 3600 * 1000).run();
+        const recent = await env.DB.prepare('SELECT COUNT(*) AS c FROM reset_tokens WHERE user_id=? AND created_at>?')
+          .bind(user.id, new Date(Date.now() - 3600 * 1000).toISOString())
+          .first();
+        if ((recent?.c || 0) < 3) {
+          const token = b64u(crypto.getRandomValues(new Uint8Array(32)));
+          await env.DB.prepare('INSERT INTO reset_tokens (user_id, token_hash, expires_at, used, created_at) VALUES (?,?,?,0,?)')
+            .bind(user.id, await sha256hex(token), Date.now() + 3600 * 1000, now())
+            .run();
+          const mail = resetEmail(b.lang === 'ar' ? 'ar' : 'fr', user.nom, `${url.origin}/#/reinitialiser/${token}`);
+          try {
+            await sendMail(env, { to: user.email, toName: user.nom, ...mail });
+          } catch (e) {
+            console.error(e.message);
+          }
+        }
+      }
+      // Même réponse que le compte existe ou non (pour ne pas révéler quelles adresses sont inscrites)
+      return json({ ok: true });
+    }
+
+    if (route === 'reset-password' && method === 'POST') {
+      if (await tooMany(env.DB, ip)) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
+      const b = await readJson(request);
+      if (!b) return fail(400, 'Requête invalide.');
+      const token = String(b.token || '').slice(0, 200);
+      const pw = String(b.password || '');
+      if (pw.length < 8 || pw.length > 200) return fail(400, 'Le mot de passe doit contenir au moins 8 caractères.');
+      const row = token ? await env.DB.prepare('SELECT * FROM reset_tokens WHERE token_hash=?').bind(await sha256hex(token)).first() : null;
+      const user = row && !row.used && row.expires_at > Date.now() ? await env.DB.prepare('SELECT id, nom FROM users WHERE id=?').bind(row.user_id).first() : null;
+      if (!user) {
+        await recordFail(env.DB, ip);
+        return fail(400, 'Ce lien est invalide ou a expiré. Refaites une demande de réinitialisation.');
+      }
+      const h = await hashPassword(pw);
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET hash=?, salt=? WHERE id=?').bind(h.hash, h.salt, user.id),
+        env.DB.prepare('UPDATE reset_tokens SET used=1 WHERE user_id=?').bind(user.id),
+      ]);
+      await logAction(env, null, { role: 'membre', nom: user.nom }, 'Mot de passe réinitialisé par e-mail', user.nom);
+      return json({ ok: true });
+    }
+
     /* ----- Tout le reste exige une session ----- */
     const s = await getSession(request, env);
     if (!s) return fail(401, 'Session expirée. Veuillez vous reconnecter.');
@@ -466,9 +608,10 @@ export async function onRequest(context) {
     }
 
     /* ----- Fichiers ----- */
-    if (route === 'files' && parts[1] && method === 'GET') {
+    if (route === 'files' && method === 'GET' && (parts.length === 2 || (parts.length === 3 && parts[1] === 'finance'))) {
       if (!env.FILES) return fail(501, 'Stockage de fichiers non activé.');
-      const doc = await env.DB.prepare('SELECT * FROM documents WHERE id=?').bind(parseInt(parts[1], 10)).first();
+      const table = parts.length === 3 ? 'finances' : 'documents';
+      const doc = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(parseInt(parts[parts.length - 1], 10)).first();
       if (!doc || !doc.r2_key) return fail(404, 'Fichier introuvable.');
       const project = await loadProject(env, doc.project_id, s);
       if (!project) return fail(404, 'Fichier introuvable.');
@@ -566,19 +709,22 @@ export async function onRequest(context) {
       // Détail
       if (parts.length === 2 && method === 'GET') {
         const q = (t, order) => env.DB.prepare(`SELECT * FROM ${t} WHERE project_id=? ORDER BY ${order}`).bind(project.id);
-        const [a, f, d, e, j, c] = await env.DB.batch([
+        const [a, f, d, e, j, c, x] = await env.DB.batch([
           q('activites', 'COALESCE(date_debut, created_at) DESC, id DESC'),
           q('finances', 'COALESCE(date, created_at) DESC, id DESC'),
           q('documents', 'id DESC'),
           q('equipe', 'id ASC'),
           q('journal', 'id DESC'),
-          q('commentaires', 'id DESC'),
+          q('commentaires', 'id ASC'),
+          q('demandes_suppression', 'id DESC LIMIT 1'),
         ]);
         const documents = d.results.map(({ r2_key, ...rest }) => ({ ...rest, fichier: !!r2_key }));
+        const finances = f.results.map(({ r2_key, ...rest }) => ({ ...rest, fichier: !!r2_key }));
         return json({
           project,
+          demande: x.results[0] || null,
           activites: a.results,
-          finances: f.results,
+          finances,
           documents,
           equipe: e.results,
           journal: j.results,
@@ -606,13 +752,14 @@ export async function onRequest(context) {
 
       // Suppression
       if (parts.length === 2 && method === 'DELETE') {
+        if (s.role !== 'admin') return fail(403, 'La suppression d’un projet doit être approuvée par le bureau. Envoyez une demande de suppression.');
         await deleteProjectFiles(env, project.id);
         await env.DB.batch(deleteProjectStatements(env, project.id));
         await logAction(env, { id: null, titre: project.titre }, s, 'Projet supprimé', project.titre);
         return json({ ok: true });
       }
 
-      // Dépôt de fichier
+      // Dépôt de fichier (document)
       if (parts[2] === 'upload' && parts.length === 3 && method === 'POST') {
         if (!env.FILES) return fail(501, 'Le dépôt de fichiers n’est pas activé. Ajoutez plutôt un lien (Google Drive, etc.).');
         let form;
@@ -622,22 +769,70 @@ export async function onRequest(context) {
           return fail(400, 'Requête invalide.');
         }
         const file = form.get('file');
-        if (!file || typeof file === 'string' || !file.name) return fail(400, 'Aucun fichier reçu.');
-        if (file.size > MAX_FILE) return fail(413, 'Fichier trop volumineux (maximum 15 Mo).');
-        const ext = (file.name.split('.').pop() || '').toLowerCase();
-        if (!MIME[ext]) return fail(400, 'Type de fichier non autorisé (PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP).');
+        const st = await storeFile(env, project.id, file);
+        if (st.error) return fail(st.status, st.error);
         const typeRaw = String(form.get('type') || 'Autre');
         const type = TYPES_DOC.includes(typeRaw) ? typeRaw : 'Autre';
         const titre = String(form.get('titre') || '').trim().slice(0, 200) || file.name.slice(0, 200);
-        const key = `p${project.id}/${crypto.randomUUID()}.${ext}`;
-        await env.FILES.put(key, await file.arrayBuffer());
+        const vu = validate({ url: { t: 'u', label: 'Lien' } }, { url: form.get('url') || '' });
+        if (vu.error) {
+          await removeFile(env, st.r2_key);
+          return fail(400, vu.error);
+        }
         await env.DB.prepare(
-          'INSERT INTO documents (project_id, titre, type, r2_key, nom_fichier, taille, mime, auteur, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
+          'INSERT INTO documents (project_id, titre, type, url, r2_key, nom_fichier, taille, mime, auteur, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
         )
-          .bind(project.id, titre, type, key, file.name.slice(0, 200), file.size, MIME[ext], actor(s), now())
+          .bind(project.id, titre, type, vu.data.url, st.r2_key, st.nom_fichier, st.taille, st.mime, actor(s), now())
           .run();
         await touch(env, project.id);
         await logAction(env, project, s, 'Document ajouté', titre);
+        return json({ ok: true });
+      }
+
+      // Suppression d'un projet : le responsable fait une demande, le bureau décide
+      if (parts[2] === 'deletion-request' && parts.length === 3 && method === 'POST') {
+        if (s.role === 'admin') return fail(403, 'Le bureau peut supprimer directement le projet.');
+        const b = await readJson(request);
+        const motif = String(b?.motif || '').trim();
+        if (motif.length < 3) return fail(400, 'Veuillez indiquer le motif de la demande.');
+        if (motif.length > 1000) return fail(400, '« Motif » est trop long (maximum 1000 caractères).');
+        const pending = await env.DB.prepare("SELECT id FROM demandes_suppression WHERE project_id=? AND statut='en_attente'").bind(project.id).first();
+        if (pending) return fail(409, 'Une demande de suppression est déjà en attente.');
+        await env.DB.prepare('INSERT INTO demandes_suppression (project_id, motif, statut, created_at) VALUES (?,?,?,?)')
+          .bind(project.id, motif, 'en_attente', now())
+          .run();
+        await logAction(env, project, s, 'Suppression demandée', motif.slice(0, 200));
+        return json({ ok: true });
+      }
+
+      if (parts[2] === 'deletion-cancel' && parts.length === 3 && method === 'POST') {
+        if (s.role === 'admin') return fail(403, 'Non applicable au compte du bureau.');
+        const r = await env.DB.prepare("UPDATE demandes_suppression SET statut='annulee', decided_at=? WHERE project_id=? AND statut='en_attente'")
+          .bind(now(), project.id)
+          .run();
+        if (!r.meta.changes) return fail(404, 'Aucune demande de suppression en attente.');
+        await logAction(env, project, s, 'Demande de suppression annulée', null);
+        return json({ ok: true });
+      }
+
+      if (parts[2] === 'deletion-decision' && parts.length === 3 && method === 'POST') {
+        if (s.role !== 'admin') return fail(403, 'Accès réservé au bureau.');
+        const b = await readJson(request);
+        const decision = String(b?.decision || '');
+        const note = String(b?.note || '').trim().slice(0, 1000);
+        if (!['approuver', 'refuser'].includes(decision)) return fail(400, 'Requête invalide.');
+        const pending = await env.DB.prepare("SELECT id FROM demandes_suppression WHERE project_id=? AND statut='en_attente' ORDER BY id DESC LIMIT 1").bind(project.id).first();
+        if (!pending) return fail(404, 'Aucune demande de suppression en attente.');
+        if (decision === 'approuver') {
+          await deleteProjectFiles(env, project.id);
+          await env.DB.batch(deleteProjectStatements(env, project.id));
+          await logAction(env, { id: null, titre: project.titre }, s, 'Suppression approuvée', `${project.titre} (${project.proprietaire})`);
+        } else {
+          await env.DB.prepare("UPDATE demandes_suppression SET statut='refusee', note_bureau=?, decided_at=? WHERE id=?")
+            .bind(note || null, now(), pending.id)
+            .run();
+          await logAction(env, project, s, 'Suppression refusée', note || null);
+        }
         return json({ ok: true });
       }
 
@@ -647,9 +842,9 @@ export async function onRequest(context) {
         const secName = parts[2];
         // Ajout
         if (parts.length === 3 && method === 'POST') {
-          const b = await readJson(request);
-          if (!b) return fail(400, 'Requête invalide.');
-          const v = validate(sec.spec, b);
+          const rb = await readBody(request, secName === 'finances');
+          if (!rb) return fail(400, 'Requête invalide.');
+          const v = validate(sec.spec, rb.body);
           if (v.error) return fail(400, v.error);
           const de = checkDates(v.data);
           if (de) return fail(400, de);
@@ -657,6 +852,19 @@ export async function onRequest(context) {
           if (secName === 'documents') {
             if (!data.url) return fail(400, 'Veuillez indiquer un lien ou déposer un fichier.');
             data.auteur = actor(s);
+          }
+          if (secName === 'finances') {
+            // Chaque opération doit avoir sa pièce justificative (chèque, facture, reçu…)
+            if (rb.file) {
+              if (!env.FILES) return fail(501, 'Stockage de fichiers non activé.');
+              const st = await storeFile(env, project.id, rb.file);
+              if (st.error) return fail(st.status, st.error);
+              Object.assign(data, st);
+            } else if (env.FILES) {
+              return fail(400, 'La pièce justificative (chèque, facture, reçu…) est obligatoire : déposez un fichier.');
+            } else if (!data.justificatif_url) {
+              return fail(400, 'Indiquez un lien vers la pièce justificative (chèque, facture, reçu…).');
+            }
           }
           if (secName === 'journal') data.auteur = actor(s);
           if (secName === 'commentaires') {
@@ -687,19 +895,35 @@ export async function onRequest(context) {
 
           if (method === 'PUT') {
             if (secName === 'journal' || secName === 'commentaires') return fail(405, 'Cet élément n’est pas modifiable.');
-            const b = await readJson(request);
-            if (!b) return fail(400, 'Requête invalide.');
-            const spec = { ...sec.spec };
-            if (secName === 'documents' && item.r2_key) delete spec.url;
-            const v = validate(spec, b, true);
+            const rb = await readBody(request, secName === 'finances');
+            if (!rb) return fail(400, 'Requête invalide.');
+            const v = validate(sec.spec, rb.body, true);
             if (v.error) return fail(400, v.error);
             const de = checkDates({ ...item, ...v.data });
             if (de) return fail(400, de);
-            const keys = Object.keys(v.data);
+            const data = { ...v.data };
+            let oldKey = null;
+            if (secName === 'documents') {
+              const m = { ...item, ...data };
+              if (!m.r2_key && !m.url) return fail(400, 'Ajoutez un fichier ou un lien.');
+            }
+            if (secName === 'finances') {
+              if (rb.file) {
+                if (!env.FILES) return fail(501, 'Stockage de fichiers non activé.');
+                const st = await storeFile(env, project.id, rb.file);
+                if (st.error) return fail(st.status, st.error);
+                Object.assign(data, st);
+                oldKey = item.r2_key;
+              }
+              const m = { ...item, ...data };
+              if (!m.r2_key && !m.justificatif_url) return fail(400, 'La pièce justificative (chèque, facture, reçu…) est obligatoire.');
+            }
+            const keys = Object.keys(data);
             if (!keys.length) return fail(400, 'Aucune modification.');
             await env.DB.prepare(`UPDATE ${sec.table} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`)
-              .bind(...keys.map((k) => v.data[k]), itemId)
+              .bind(...keys.map((k) => data[k]), itemId)
               .run();
+            await removeFile(env, oldKey);
             await touch(env, project.id);
             await logAction(env, project, s, `${sec.nom} modifié(e)`, v.data.titre || v.data.libelle || v.data.nom || item.titre || item.libelle || item.nom);
             return json({ ok: true });
@@ -709,13 +933,7 @@ export async function onRequest(context) {
             if (secName === 'commentaires' && s.role !== 'admin' && item.role !== 'membre') {
               return fail(403, 'Seul le bureau peut supprimer ce commentaire.');
             }
-            if (secName === 'documents' && item.r2_key && env.FILES) {
-              try {
-                await env.FILES.delete(item.r2_key);
-              } catch {
-                /* ignoré */
-              }
-            }
+            if ((secName === 'documents' || secName === 'finances') && item.r2_key) await removeFile(env, item.r2_key);
             await env.DB.prepare(`DELETE FROM ${sec.table} WHERE id=?`).bind(itemId).run();
             if (secName !== 'commentaires') await touch(env, project.id);
             await logAction(env, project, s, `${sec.nom} supprimé(e)`, item.titre || item.libelle || item.nom || item.texte);

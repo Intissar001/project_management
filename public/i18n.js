@@ -243,7 +243,76 @@
     'Un compte existe déjà avec cet e-mail. Connectez-vous.': 'يوجد حساب بهذا البريد الإلكتروني. سجّل الدخول.',
     'Veuillez indiquer un lien ou déposer un fichier.': 'يرجى إدخال رابط أو رفع ملف.',
     'Veuillez saisir votre nom complet.': 'يرجى إدخال اسمك الكامل.',
-    'Élément introuvable.': 'العنصر غير موجود.'
+    'Élément introuvable.': 'العنصر غير موجود.',
+
+    /* Nouveautés : mot de passe oublié, suppression, justificatifs, remarques */
+    'Mot de passe oublié ? Contactez le bureau.': 'هل نسيت كلمة المرور؟ تواصل مع المكتب.',
+    'Mot de passe oublié ?': 'هل نسيت كلمة المرور؟',
+    'Saisissez l’adresse e-mail de votre compte. Nous vous enverrons un lien pour choisir un nouveau mot de passe.': 'أدخل البريد الإلكتروني الخاص بحسابك. سنرسل إليك رابطًا لاختيار كلمة مرور جديدة.',
+    'Envoyer le lien': 'إرسال الرابط',
+    'Retour à la connexion': 'العودة إلى تسجيل الدخول',
+    'Confirmer le mot de passe': 'تأكيد كلمة المرور',
+    'Enregistrer le mot de passe': 'حفظ كلمة المرور',
+    'Suppression demandée': 'طُلب الحذف',
+    'Demandes de suppression en attente : {n}': 'طلبات الحذف قيد الانتظار: {n}',
+    'Examiner': 'مراجعة',
+    'Voir la pièce': 'عرض الوثيقة',
+    'Justificatif manquant': 'وثيقة الإثبات مفقودة',
+    'Le responsable demande la suppression de ce projet.': 'يطلب المسؤول حذف هذا المشروع.',
+    'Motif :': 'السبب:',
+    'Demande du {d}': 'طلب بتاريخ {d}',
+    'Approuver et supprimer': 'الموافقة والحذف',
+    'Refuser la demande': 'رفض الطلب',
+    'Suppression demandée — en attente de la validation du bureau.': 'تم طلب الحذف — في انتظار موافقة المكتب.',
+    'Annuler la demande': 'إلغاء الطلب',
+    'Le bureau a refusé la demande de suppression.': 'رفض المكتب طلب الحذف.',
+    'Réponse du bureau :': 'رد المكتب:',
+    'Supprimer définitivement': 'حذف نهائي',
+    'Demander la suppression': 'طلب الحذف',
+    'Aujourd’hui': 'اليوم',
+    'Hier': 'أمس',
+    'Messages du bureau': 'رسائل المكتب',
+    'Messages du responsable': 'رسائل المسؤول(ة)',
+    'Du plus ancien au plus récent': 'من الأقدم إلى الأحدث',
+    'Écrire un message…': 'اكتب رسالة…',
+    'Envoyer': 'إرسال',
+    'Référence du justificatif': 'مرجع وثيقة الإثبات',
+    'N° de chèque, de facture, de reçu…': 'رقم الشيك أو الفاتورة أو الوصل…',
+    'Pièce justificative (chèque, facture, reçu…) *': 'وثيقة الإثبات (شيك، فاتورة، وصل…) *',
+    'Un fichier est déjà joint. Choisissez-en un nouveau seulement pour le remplacer.': 'يوجد ملف مرفق بالفعل. اختر ملفًا جديدًا فقط إذا أردت استبداله.',
+    'Photo ou scan : PDF, image… (15 Mo max)': 'صورة أو نسخة ممسوحة: PDF، صورة… (15 ميغابايت كحد أقصى)',
+    'Lien vers la pièce justificative *': 'رابط وثيقة الإثبات *',
+    'Le stockage de fichiers n’est pas activé : collez un lien (Google Drive…).': 'تخزين الملفات غير مفعّل: ألصق رابطًا (Google Drive…).',
+    'Demander la suppression du projet': 'طلب حذف المشروع',
+    'Motif de la demande *': 'سبب الطلب *',
+    'Le bureau examinera votre demande. Le projet reste visible jusqu’à sa décision.': 'سيدرس المكتب طلبك. يبقى المشروع ظاهرًا إلى حين اتخاذ قراره.',
+    'Envoyer la demande': 'إرسال الطلب',
+    'Demande envoyée au bureau.': 'تم إرسال الطلب إلى المكتب.',
+    'Annuler votre demande de suppression ?': 'هل تريد إلغاء طلب الحذف؟',
+    'Demande annulée.': 'تم إلغاء الطلب.',
+    'Approuver la suppression du projet « {titre} » ? Le projet et toutes ses données seront supprimés définitivement.': 'هل توافق على حذف المشروع « {titre} »؟ سيتم حذف المشروع وجميع بياناته نهائيًا.',
+    'Refuser la demande de suppression': 'رفض طلب الحذف',
+    'Message au responsable (facultatif)': 'رسالة إلى المسؤول(ة) (اختياري)',
+    'Demande refusée.': 'تم رفض الطلب.',
+    'Facultatif si un fichier est joint.': 'اختياري إذا تم إرفاق ملف.',
+    'Ajoutez un fichier, un lien, ou les deux : au moins l’un des deux est obligatoire.': 'أضف ملفًا أو رابطًا أو كليهما: واحد منهما على الأقل إجباري.',
+    'Ajoutez un fichier ou un lien : l’un des deux est obligatoire.': 'أضف ملفًا أو رابطًا: واحد منهما إجباري.',
+    'Les deux mots de passe ne sont pas identiques.': 'كلمتا المرور غير متطابقتين.',
+    'Votre mot de passe a été modifié. Vous pouvez maintenant vous connecter.': 'تم تغيير كلمة المرور. يمكنك الآن تسجيل الدخول.',
+    'Si un compte existe avec cette adresse, un e-mail vient d’être envoyé. Le lien est valable 1 heure. Pensez à vérifier vos courriers indésirables.': 'إذا كان هناك حساب بهذا العنوان، فقد تم إرسال رسالة إلكترونية. الرابط صالح لمدة ساعة واحدة. تحقق أيضًا من مجلد الرسائل غير المرغوب فيها.',
+
+    /* Nouveaux messages du serveur */
+    'L’envoi d’e-mails n’est pas configuré. Contactez le bureau pour réinitialiser votre mot de passe.': 'إرسال البريد الإلكتروني غير مُعدّ. تواصل مع المكتب لإعادة تعيين كلمة المرور.',
+    'Ce lien est invalide ou a expiré. Refaites une demande de réinitialisation.': 'هذا الرابط غير صالح أو انتهت صلاحيته. أعد طلب إعادة التعيين.',
+    'La suppression d’un projet doit être approuvée par le bureau. Envoyez une demande de suppression.': 'يجب أن يوافق المكتب على حذف المشروع. أرسل طلب حذف.',
+    'Le bureau peut supprimer directement le projet.': 'يمكن للمكتب حذف المشروع مباشرة.',
+    'Veuillez indiquer le motif de la demande.': 'يرجى ذكر سبب الطلب.',
+    'Une demande de suppression est déjà en attente.': 'يوجد طلب حذف قيد الانتظار بالفعل.',
+    'Aucune demande de suppression en attente.': 'لا يوجد طلب حذف قيد الانتظار.',
+    'La pièce justificative (chèque, facture, reçu…) est obligatoire : déposez un fichier.': 'وثيقة الإثبات (شيك، فاتورة، وصل…) إجبارية: ارفع ملفًا.',
+    'Indiquez un lien vers la pièce justificative (chèque, facture, reçu…).': 'أدخل رابطًا لوثيقة الإثبات (شيك، فاتورة، وصل…).',
+    'La pièce justificative (chèque, facture, reçu…) est obligatoire.': 'وثيقة الإثبات (شيك، فاتورة، وصل…) إجبارية.',
+    'Ajoutez un fichier ou un lien.': 'أضف ملفًا أو رابطًا.'
   };
 
   /* ---------- Valeurs enregistrées en français dans la base (catégories, statuts, types, historique) ---------- */
@@ -303,7 +372,12 @@
     'Mise à jour supprimé(e)': 'تم حذف تحديث',
     'Commentaire ajouté(e)': 'تمت إضافة تعليق',
     'Commentaire modifié(e)': 'تم تعديل تعليق',
-    'Commentaire supprimé(e)': 'تم حذف تعليق'
+    'Commentaire supprimé(e)': 'تم حذف تعليق',
+    'Suppression demandée': 'تم طلب حذف مشروع',
+    'Suppression approuvée': 'تمت الموافقة على حذف مشروع',
+    'Suppression refusée': 'تم رفض طلب حذف مشروع',
+    'Demande de suppression annulée': 'تم إلغاء طلب حذف مشروع',
+    'Mot de passe réinitialisé par e-mail': 'تمت إعادة تعيين كلمة المرور عبر البريد الإلكتروني'
   };
 
   /* ---------- Pluriels arabes : [1, 2, 3 à 10, 11 et plus] ---------- */
@@ -329,7 +403,7 @@
     'Titre': 'العنوان', 'Type': 'النوع', 'Libellé': 'البيان', 'Montant': 'المبلغ', 'Date': 'التاريخ',
     'Justificatif': 'وثيقة الإثبات', 'Lien': 'الرابط', 'Type de document': 'نوع الوثيقة', 'Nom': 'الاسم',
     'Rôle': 'الدور', 'Téléphone': 'الهاتف', 'E-mail': 'البريد الإلكتروني', 'Message': 'الرسالة',
-    'Participants': 'المشاركون', 'Commentaire': 'التعليق'
+    'Participants': 'المشاركون', 'Commentaire': 'التعليق', 'Motif': 'السبب', 'Lien du justificatif': 'رابط وثيقة الإثبات'
   };
   function lab(x) { return LABELS[x] || x; }
 
