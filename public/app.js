@@ -1,38 +1,45 @@
 'use strict';
-/* Nissae Souss — Suivi des projets (interface) */
+/* Nissae Souss — Suivi des projets (interface) — français / arabe (RTL)
+   Les textes français servent de clés : t('Texte') renvoie la traduction arabe si la langue est « ar ». */
 
 const $app = document.getElementById('app');
 let ME = null;
 let CUR = null; // projet affiché : { id, tab, D }
 let USERS = [];
+let LOGIN_MODE = 'connexion';
 
 /* ---------- Utilitaires ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const U = (s) => `<bdi>${esc(s)}</bdi>`; // texte saisi par un utilisateur (isolé pour le sens de lecture)
+const LTR = (s) => `<bdi dir="ltr">${esc(s)}</bdi>`; // e-mail, téléphone
+const isAr = () => getLang() === 'ar';
+const who = (a) => (a === 'Bureau' ? t('Bureau') : a);
 const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
-const money = (n) => nf.format(Number(n) || 0) + ' DH';
+const money = (n) => nf.format(Number(n) || 0) + ' ' + t('DH');
 const fmtDate = (d) => (d ? d.split('-').reverse().join('/') : '—');
 const fmtDT = (iso) => {
   if (!iso) return '—';
   const d = new Date(iso);
-  return d.toLocaleDateString('fr-FR') + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString('fr-FR') + t(' à ') + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 };
 const daysSince = (iso) => Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 const ago = (iso) => {
   const d = daysSince(iso);
-  if (d <= 0) return 'aujourd’hui';
-  if (d === 1) return 'hier';
-  if (d < 30) return `il y a ${d} jours`;
+  if (d <= 0) return t('aujourd’hui');
+  if (d === 1) return t('hier');
+  if (d < 30) return tp('il y a {n} jours', d);
   const m = Math.floor(d / 30);
-  return m < 12 ? `il y a ${m} mois` : 'il y a plus d’un an';
+  return m < 12 ? tp('il y a {n} mois', m) : t('il y a plus d’un an');
 };
-const val = (v) => (v === null || v === undefined || v === '' ? '—' : esc(v));
+const val = (v) => (v === null || v === undefined || v === '' ? '—' : U(v));
+const opts = (arr) => arr.map((x) => [x, tv(x)]);
 
 function toast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.classList.add('on');
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('on');
   clearTimeout(toast.h);
-  toast.h = setTimeout(() => t.classList.remove('on'), 3200);
+  toast.h = setTimeout(() => el.classList.remove('on'), 3200);
 }
 
 async function api(method, path, body, form) {
@@ -46,7 +53,7 @@ async function api(method, path, body, form) {
   try {
     res = await fetch('/api' + path, opt);
   } catch {
-    throw Object.assign(new Error('Connexion impossible. Vérifiez votre accès à Internet.'), { status: 0 });
+    throw Object.assign(new Error(t('Connexion impossible. Vérifiez votre accès à Internet.')), { status: 0 });
   }
   let data = null;
   try {
@@ -54,28 +61,30 @@ async function api(method, path, body, form) {
   } catch {
     /* pas de JSON */
   }
-  if (!res.ok) throw Object.assign(new Error((data && data.error) || 'Une erreur est survenue.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(tErr((data && data.error) || 'Une erreur est survenue.')), { status: res.status });
   return data;
 }
 
 const tagStatut = (s) =>
-  `<span class="tag ${{ 'En cours': 'ok', 'Terminé': 'info', 'En pause': 'warn', 'Annulé': 'bad', 'En préparation': 'gris', 'Réalisée': 'ok', 'Prévue': 'gris', 'Reportée': 'warn', 'Annulée': 'bad' }[s] || ''}">${esc(s)}</span>`;
+  `<span class="tag ${{ 'En cours': 'ok', 'Terminé': 'info', 'En pause': 'warn', 'Annulé': 'bad', 'En préparation': 'gris', 'Réalisée': 'ok', 'Prévue': 'gris', 'Reportée': 'warn', 'Annulée': 'bad' }[s] || ''}">${esc(tv(s))}</span>`;
 const progBar = (p, label = true) =>
-  `${label ? `<div class="prog-l"><span>Avancement</span><b>${Number(p) || 0} %</b></div>` : ''}<div class="prog"><i style="width:${Math.min(100, Number(p) || 0)}%"></i></div>`;
+  `${label ? `<div class="prog-l"><span>${t('Avancement')}</span><b>${Number(p) || 0} %</b></div>` : ''}<div class="prog"><i style="width:${Math.min(100, Number(p) || 0)}%"></i></div>`;
 
 /* ---------- Coquille ---------- */
 function shell(inner, active) {
   const admin = ME.role === 'admin';
-  const lk = (h, t, k) => `<a href="#/${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
+  const ar = isAr();
+  const lk = (h, label, k) => `<a href="#/${h}" class="${active === k ? 'on' : ''}">${label}</a>`;
   $app.innerHTML = `
   <header class="topbar"><div class="in">
-    <a class="brand" href="#/"><span class="logo">N</span><span>Nissae Souss<small>Suivi des projets</small></span></a>
+    <a class="brand" href="#/"><span class="logo">${ar ? 'ن' : 'N'}</span><span>${t('Nissae Souss')}<small>${t('Suivi des projets')}</small></span></a>
     <nav class="nav">
-      ${lk('', admin ? 'Tableau de bord' : 'Mes projets', 'home')}
-      ${admin ? lk('membres', 'Responsables', 'membres') + lk('activite', 'Activité récente', 'activite') : ''}
-      <span class="who">${esc(ME.nom)}</span>
-      ${admin ? '' : '<button data-act="compte">Mon compte</button>'}
-      <button data-act="logout">Déconnexion</button>
+      ${lk('', admin ? t('Tableau de bord') : t('Mes projets'), 'home')}
+      ${admin ? lk('membres', t('Responsables'), 'membres') + lk('activite', t('Activité récente'), 'activite') : ''}
+      <span class="who">${U(who(ME.nom))}</span>
+      ${admin ? '' : `<button data-act="compte">${t('Mon compte')}</button>`}
+      <button data-act="lang" lang="${ar ? 'fr' : 'ar'}">${ar ? 'Français' : 'العربية'}</button>
+      <button data-act="logout">${t('Déconnexion')}</button>
     </nav></div></header>
   <main>${inner}</main>`;
   window.scrollTo(0, 0);
@@ -84,31 +93,34 @@ function shell(inner, active) {
 /* ---------- Connexion ---------- */
 function viewLogin(mode = 'connexion') {
   ME = null;
-  const tab = (k, t) => `<button type="button" class="${mode === k ? 'on' : ''}" data-act="loginmode" data-m="${k}">${t}</button>`;
+  LOGIN_MODE = mode;
+  const ar = isAr();
+  const tab = (k, label) => `<button type="button" class="${mode === k ? 'on' : ''}" data-act="loginmode" data-m="${k}">${label}</button>`;
   let form = '';
   if (mode === 'connexion')
-    form = `<label>Adresse e-mail<input name="email" type="email" autocomplete="username" required></label>
-      <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="btn" style="width:100%;margin-top:1rem">Se connecter</button>
-      <p style="text-align:center;margin:.9rem 0 0">Première visite ? <button type="button" class="lien" data-act="loginmode" data-m="inscription">Créer mon compte</button></p>`;
+    form = `<label>${t('Adresse e-mail')}<input name="email" type="email" autocomplete="username" required></label>
+      <label>${t('Mot de passe')}<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn" style="width:100%;margin-top:1rem">${t('Se connecter')}</button>
+      <p style="text-align:center;margin:.9rem 0 0">${t('Première visite ?')} <button type="button" class="lien" data-act="loginmode" data-m="inscription">${t('Créer mon compte')}</button></p>`;
   else if (mode === 'inscription')
-    form = `<label>Code d’accès de l’association<input name="code" type="password" autocomplete="off" required>
-      <span class="hint">Ce code vous a été remis par le bureau.</span></label>
-      <label>Nom complet<input name="nom" autocomplete="name" required maxlength="100"></label>
-      <label>Adresse e-mail<input name="email" type="email" autocomplete="username" required></label>
-      <label>Mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required>
-      <span class="hint">8 caractères minimum.</span></label>
-      <button class="btn" style="width:100%;margin-top:1rem">Créer mon compte</button>
-      <p style="text-align:center;margin:.9rem 0 0">Déjà un compte ? <button type="button" class="lien" data-act="loginmode" data-m="connexion">Se connecter</button></p>`;
+    form = `<label>${t('Code d’accès de l’association')}<input name="code" type="password" autocomplete="off" required>
+      <span class="hint">${t('Ce code vous a été remis par le bureau.')}</span></label>
+      <label>${t('Nom complet')}<input name="nom" dir="auto" autocomplete="name" required maxlength="100"></label>
+      <label>${t('Adresse e-mail')}<input name="email" type="email" autocomplete="username" required></label>
+      <label>${t('Mot de passe')}<input name="password" type="password" autocomplete="new-password" minlength="8" required>
+      <span class="hint">${t('8 caractères minimum.')}</span></label>
+      <button class="btn" style="width:100%;margin-top:1rem">${t('Créer mon compte')}</button>
+      <p style="text-align:center;margin:.9rem 0 0">${t('Déjà un compte ?')} <button type="button" class="lien" data-act="loginmode" data-m="connexion">${t('Se connecter')}</button></p>`;
   else
-    form = `<label>Mot de passe du bureau<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="btn acc" style="width:100%;margin-top:1rem">Accéder à tous les projets</button>`;
+    form = `<label>${t('Mot de passe du bureau')}<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn acc" style="width:100%;margin-top:1rem">${t('Accéder à tous les projets')}</button>`;
   $app.innerHTML = `
   <div class="login">
-    <div class="tete"><div class="logo">N</div><h1>Nissae Souss</h1>
-      <p>Association pour les femmes et les enfants · Taroudant</p><p><b>Suivi des projets</b></p></div>
+    <div class="login-lang"><button type="button" class="lien" data-act="lang" lang="${ar ? 'fr' : 'ar'}">${ar ? 'Français' : 'العربية'}</button></div>
+    <div class="tete"><div class="logo">${ar ? 'ن' : 'N'}</div><h1>${t('Nissae Souss')}</h1>
+      <p>${t('Association pour les femmes et les enfants · Taroudant')}</p><p><b>${t('Suivi des projets')}</b></p></div>
     <div class="card">
-      <div class="seg">${tab('connexion', 'Responsable de projet')}${tab('bureau', 'Bureau')}</div>
+      <div class="seg">${tab('connexion', t('Responsable de projet'))}${tab('bureau', t('Bureau'))}</div>
       <form data-form="login" data-m="${mode === 'bureau' ? 'bureau' : mode}">${form}<div class="erreur hidden" id="err"></div></form>
     </div></div>`;
 }
@@ -121,17 +133,17 @@ async function viewHome() {
   const cartes = projects
     .map(
       (p) => `<button class="card projet" data-act="open" data-id="${p.id}">
-      <div style="display:flex;justify-content:space-between;gap:.5rem;align-items:start"><h3>${esc(p.titre)}</h3>${tagStatut(p.statut)}</div>
-      <div class="meta"><span>${esc(p.categorie)}</span>${p.lieu ? `<span>📍 ${esc(p.lieu)}</span>` : ''}</div>
+      <div style="display:flex;justify-content:space-between;gap:.5rem;align-items:start"><h3>${U(p.titre)}</h3>${tagStatut(p.statut)}</div>
+      <div class="meta"><span>${esc(tv(p.categorie))}</span>${p.lieu ? `<span>📍 ${U(p.lieu)}</span>` : ''}</div>
       ${progBar(p.progression)}
-      <div class="meta"><span>${p.nb_activites} activité(s)</span><span>${p.nb_documents} document(s)</span><span>Mis à jour ${ago(p.updated_at)}</span></div>
+      <div class="meta"><span>${t('Activités : {n}', { n: p.nb_activites })}</span><span>${t('Documents : {n}', { n: p.nb_documents })}</span><span>${t('Mis à jour {ago}', { ago: ago(p.updated_at) })}</span></div>
     </button>`
     )
     .join('');
   shell(
-    `<div class="bar"><div><h1>Mes projets</h1><p>Vous seul(e) et le bureau voyez ces projets.</p></div>
-      <button class="btn acc" data-act="newproject">+ Nouveau projet</button></div>
-    ${projects.length ? `<div class="grid g-projets">${cartes}</div>` : `<div class="card vide"><h2>Aucun projet pour l’instant</h2><p>Créez votre premier projet pour remplir sa fiche technique, suivre ses activités et son budget.</p><button class="btn acc" data-act="newproject">+ Créer mon projet</button></div>`}`,
+    `<div class="bar"><div><h1>${t('Mes projets')}</h1><p>${t('Vous seul(e) et le bureau voyez ces projets.')}</p></div>
+      <button class="btn acc" data-act="newproject">${t('+ Nouveau projet')}</button></div>
+    ${projects.length ? `<div class="grid g-projets">${cartes}</div>` : `<div class="card vide"><h2>${t('Aucun projet pour l’instant')}</h2><p>${t('Créez votre premier projet pour remplir sa fiche technique, suivre ses activités et son budget.')}</p><button class="btn acc" data-act="newproject">${t('+ Créer mon projet')}</button></div>`}`,
     'home'
   );
 }
@@ -147,27 +159,27 @@ function viewDashboard(projects) {
   const dep = projects.reduce((a, p) => a + (p.depenses || 0), 0);
   const resps = [...new Set(projects.map((p) => p.proprietaire))].sort();
   const cats = [...new Set(projects.map((p) => p.categorie))].sort();
-  const opt = (arr, cur) => arr.map((x) => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const opt = (arr, cur) => arr.map((x) => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(tv(x))}</option>`).join('');
   shell(
-    `<div class="bar"><div><h1>Tableau de bord</h1><p>Vue d’ensemble de tous les projets de l’association.</p></div></div>
+    `<div class="bar"><div><h1>${t('Tableau de bord')}</h1><p>${t('Vue d’ensemble de tous les projets de l’association.')}</p></div></div>
     <div class="grid g-stats">
-      <div class="card stat"><b>${projects.length}</b><span>Projets</span></div>
-      <div class="card stat"><b>${actifs}</b><span>En cours</span></div>
-      <div class="card stat"><b>${termines}</b><span>Terminés</span></div>
-      <div class="card stat"><b style="color:${inactifs ? 'var(--warn)' : 'var(--brand)'}">${inactifs}</b><span>Sans mise à jour depuis 30 j</span></div>
-      <div class="card stat"><b style="font-size:1.25rem;line-height:2.2rem">${money(budget)}</b><span>Budget prévu</span></div>
-      <div class="card stat"><b style="font-size:1.25rem;line-height:2.2rem">${money(dep)}</b><span>Dépensé</span></div>
+      <div class="card stat"><b>${projects.length}</b><span>${t('Projets')}</span></div>
+      <div class="card stat"><b>${actifs}</b><span>${t('En cours')}</span></div>
+      <div class="card stat"><b>${termines}</b><span>${t('Terminés')}</span></div>
+      <div class="card stat"><b style="color:${inactifs ? 'var(--warn)' : 'var(--brand)'}">${inactifs}</b><span>${t('Sans mise à jour depuis 30 j')}</span></div>
+      <div class="card stat"><b style="font-size:1.25rem;line-height:2.2rem">${money(budget)}</b><span>${t('Budget prévu')}</span></div>
+      <div class="card stat"><b style="font-size:1.25rem;line-height:2.2rem">${money(dep)}</b><span>${t('Dépensé')}</span></div>
     </div>
     <div class="filtres">
-      <input type="search" id="f-q" placeholder="Rechercher un projet…" value="${esc(FILTRES.q)}" aria-label="Rechercher">
-      <select id="f-statut" aria-label="Statut"><option value="">Tous les statuts</option>${opt(ME.listes.statutsProjet, FILTRES.statut)}</select>
-      <select id="f-cat" aria-label="Catégorie"><option value="">Toutes les catégories</option>${opt(cats, FILTRES.cat)}</select>
-      <select id="f-resp" aria-label="Responsable"><option value="">Tous les responsables</option>${opt(resps, FILTRES.resp)}</select>
-      <select id="f-tri" aria-label="Tri">
-        <option value="recent" ${FILTRES.tri === 'recent' ? 'selected' : ''}>Dernière mise à jour</option>
-        <option value="ancien" ${FILTRES.tri === 'ancien' ? 'selected' : ''}>Les moins à jour d’abord</option>
-        <option value="prog" ${FILTRES.tri === 'prog' ? 'selected' : ''}>Avancement</option>
-        <option value="titre" ${FILTRES.tri === 'titre' ? 'selected' : ''}>Titre (A–Z)</option>
+      <input type="search" dir="auto" id="f-q" placeholder="${esc(t('Rechercher un projet…'))}" value="${esc(FILTRES.q)}" aria-label="${esc(t('Rechercher'))}">
+      <select id="f-statut" aria-label="${esc(t('Statut'))}"><option value="">${t('Tous les statuts')}</option>${opt(ME.listes.statutsProjet, FILTRES.statut)}</select>
+      <select id="f-cat" aria-label="${esc(t('Catégorie'))}"><option value="">${t('Toutes les catégories')}</option>${opt(cats, FILTRES.cat)}</select>
+      <select id="f-resp" aria-label="${esc(t('Responsable'))}"><option value="">${t('Tous les responsables')}</option>${opt(resps, FILTRES.resp)}</select>
+      <select id="f-tri" aria-label="${esc(t('Tri'))}">
+        <option value="recent" ${FILTRES.tri === 'recent' ? 'selected' : ''}>${t('Dernière mise à jour')}</option>
+        <option value="ancien" ${FILTRES.tri === 'ancien' ? 'selected' : ''}>${t('Les moins à jour d’abord')}</option>
+        <option value="prog" ${FILTRES.tri === 'prog' ? 'selected' : ''}>${t('Avancement')}</option>
+        <option value="titre" ${FILTRES.tri === 'titre' ? 'selected' : ''}>${t('Titre (A–Z)')}</option>
       </select>
     </div>
     <div id="table-projets"></div>`,
@@ -195,25 +207,25 @@ function drawTable() {
     recent: (a, b) => b.updated_at.localeCompare(a.updated_at),
     ancien: (a, b) => a.updated_at.localeCompare(b.updated_at),
     prog: (a, b) => b.progression - a.progression,
-    titre: (a, b) => a.titre.localeCompare(b.titre, 'fr'),
+    titre: (a, b) => a.titre.localeCompare(b.titre, isAr() ? 'ar' : 'fr'),
   };
   list = list.sort(sorters[f.tri]);
   const el = document.getElementById('table-projets');
   if (!list.length) {
-    el.innerHTML = `<div class="card vide">${window.__projects.length ? 'Aucun projet ne correspond à ces filtres.' : 'Aucun projet n’a encore été créé. Partagez le lien et le code d’accès aux responsables de projet.'}</div>`;
+    el.innerHTML = `<div class="card vide">${window.__projects.length ? t('Aucun projet ne correspond à ces filtres.') : t('Aucun projet n’a encore été créé. Partagez le lien et le code d’accès aux responsables de projet.')}</div>`;
     return;
   }
-  el.innerHTML = `<div class="scroll"><table class="tbl resp"><thead><tr><th>Projet</th><th>Responsable</th><th>Statut</th><th style="min-width:130px">Avancement</th><th>Budget (dépensé / prévu)</th><th>Dernière mise à jour</th></tr></thead><tbody>${list
+  el.innerHTML = `<div class="scroll"><table class="tbl resp"><thead><tr><th>${t('Projet')}</th><th>${t('Responsable')}</th><th>${t('Statut')}</th><th style="min-width:130px">${t('Avancement')}</th><th>${t('Budget (dépensé / prévu)')}</th><th>${t('Dernière mise à jour')}</th></tr></thead><tbody>${list
     .map((p) => {
       const stale = ['En cours', 'En préparation'].includes(p.statut) && daysSince(p.updated_at) >= 30;
       const over = p.budget_prevu && p.depenses > p.budget_prevu;
       return `<tr class="clic" data-act="open" data-id="${p.id}">
-      <td data-l="Projet"><b>${esc(p.titre)}</b><br><span class="hint">${esc(p.categorie)}</span></td>
-      <td data-l="Responsable">${esc(p.proprietaire)}</td>
-      <td data-l="Statut">${tagStatut(p.statut)}</td>
-      <td data-l="Avancement">${progBar(p.progression, false)}<span class="hint">${p.progression} %</span></td>
-      <td data-l="Budget" class="${over ? 'neg' : ''}">${money(p.depenses)} / ${p.budget_prevu ? money(p.budget_prevu) : '—'}</td>
-      <td data-l="Mise à jour">${ago(p.updated_at)}${stale ? '<br><span class="tag warn">À relancer</span>' : ''}</td></tr>`;
+      <td data-l="${esc(t('Projet'))}"><b>${U(p.titre)}</b><br><span class="hint">${esc(tv(p.categorie))}</span></td>
+      <td data-l="${esc(t('Responsable'))}">${U(p.proprietaire)}</td>
+      <td data-l="${esc(t('Statut'))}">${tagStatut(p.statut)}</td>
+      <td data-l="${esc(t('Avancement'))}">${progBar(p.progression, false)}<span class="hint">${p.progression} %</span></td>
+      <td data-l="${esc(t('Budget'))}" class="${over ? 'neg' : ''}">${money(p.depenses)} / ${p.budget_prevu ? money(p.budget_prevu) : '—'}</td>
+      <td data-l="${esc(t('Mise à jour'))}">${ago(p.updated_at)}${stale ? `<br><span class="tag warn">${t('À relancer')}</span>` : ''}</td></tr>`;
     })
     .join('')}</tbody></table></div>`;
 }
@@ -231,7 +243,7 @@ const TABS = [
 
 async function viewProject(id, tab) {
   if (!CUR || CUR.id !== id) CUR = { id, tab: 'fiche', D: null };
-  if (tab && TABS.some((t) => t[0] === tab)) CUR.tab = tab;
+  if (tab && TABS.some((x) => x[0] === tab)) CUR.tab = tab;
   CUR.D = await api('GET', '/projects/' + id);
   drawProject();
 }
@@ -243,23 +255,23 @@ function drawProject() {
   const stale = ['En cours', 'En préparation'].includes(p.statut) && daysSince(p.updated_at) >= 30;
   const counts = { activites: D.activites.length, finances: D.finances.length, documents: D.documents.length, equipe: D.equipe.length, journal: D.journal.length, commentaires: D.commentaires.length };
   shell(
-    `<a class="retour" href="#/">← ${ME.role === 'admin' ? 'Tous les projets' : 'Mes projets'}</a>
+    `<a class="retour" href="#/">${isAr() ? '→' : '←'} ${ME.role === 'admin' ? t('Tous les projets') : t('Mes projets')}</a>
     <div class="card">
       <div class="bar" style="margin-bottom:.6rem">
-        <div><h1 style="margin-bottom:.3rem">${esc(p.titre)}</h1>
-          <div class="meta">${tagStatut(p.statut)}<span class="tag acc">${esc(p.categorie)}</span>
-          ${ME.role === 'admin' ? `<span>Responsable : <b>${esc(p.proprietaire)}</b>${p.proprietaire_email ? ' · ' + esc(p.proprietaire_email) : ''}</span>` : ''}
-          <span>Mis à jour ${ago(p.updated_at)} (${fmtDT(p.updated_at)})</span></div></div>
+        <div><h1 style="margin-bottom:.3rem">${U(p.titre)}</h1>
+          <div class="meta">${tagStatut(p.statut)}<span class="tag acc">${esc(tv(p.categorie))}</span>
+          ${ME.role === 'admin' ? `<span>${t('Responsable :')} <b>${U(p.proprietaire)}</b>${p.proprietaire_email ? ' · ' + LTR(p.proprietaire_email) : ''}</span>` : ''}
+          <span>${t('Mis à jour {ago}', { ago: ago(p.updated_at) })} (${fmtDT(p.updated_at)})</span></div></div>
         <div class="noprint" style="display:flex;gap:.5rem;flex-wrap:wrap">
-          ${canEdit ? '<button class="btn acc" data-act="progress">+ Mise à jour</button><button class="btn sec" data-act="editproject">Modifier la fiche</button>' : ''}
-          <button class="btn sec" data-act="print">Imprimer</button>
-          <button class="btn danger" data-act="delproject">Supprimer</button>
+          ${canEdit ? `<button class="btn acc" data-act="progress">${t('+ Mise à jour')}</button><button class="btn sec" data-act="editproject">${t('Modifier la fiche')}</button>` : ''}
+          <button class="btn sec" data-act="print">${t('Imprimer')}</button>
+          <button class="btn danger" data-act="delproject">${t('Supprimer')}</button>
         </div></div>
       ${progBar(p.progression)}
-      ${stale && ME.role === 'admin' ? `<div class="alerte">⚠ Ce projet n’a pas été mis à jour depuis ${daysSince(p.updated_at)} jours.</div>` : ''}
+      ${stale && ME.role === 'admin' ? `<div class="alerte">⚠ ${tp('Ce projet n’a pas été mis à jour depuis {n} jours.', daysSince(p.updated_at))}</div>` : ''}
     </div>
     <div class="tabs noprint" role="tablist">${TABS.map(
-      ([k, t]) => `<button role="tab" class="${CUR.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${t}${counts[k] ? `<span class="n">${counts[k]}</span>` : ''}</button>`
+      ([k, lab]) => `<button role="tab" class="${CUR.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${t(lab)}${counts[k] ? `<span class="n">${counts[k]}</span>` : ''}</button>`
     ).join('')}</div>
     <section class="panneau">${panel(CUR.tab, D, canEdit)}</section>`,
     'home'
@@ -269,14 +281,15 @@ function drawProject() {
 
 function panel(tab, D, canEdit) {
   const add = (sec, txt) => (canEdit ? `<button class="btn" data-act="add" data-sec="${sec}">+ ${txt}</button>` : '');
-  const head = (t, btn) => `<div class="bar noprint"><h2>${t}</h2>${btn}</div>`;
+  const head = (title, btn) => `<div class="bar noprint"><h2>${title}</h2>${btn}</div>`;
   const actions = (sec, id, edit = true) =>
-    canEdit ? `<div class="act">${edit ? `<button class="btn sec sm" data-act="edit" data-sec="${sec}" data-id="${id}">Modifier</button>` : ''}<button class="btn danger sm" data-act="del" data-sec="${sec}" data-id="${id}">Supprimer</button></div>` : '';
-  const empty = (t) => `<div class="card vide">${t}</div>`;
+    canEdit ? `<div class="act">${edit ? `<button class="btn sec sm" data-act="edit" data-sec="${sec}" data-id="${id}">${t('Modifier')}</button>` : ''}<button class="btn danger sm" data-act="del" data-sec="${sec}" data-id="${id}">${t('Supprimer')}</button></div>` : '';
+  const empty = (msg) => `<div class="card vide">${msg}</div>`;
+  const arrow = isAr() ? '←' : '→';
   const p = D.project;
 
   if (tab === 'fiche') {
-    const f = (l, v, large) => `<div class="${large ? 'large' : ''}"><dt>${l}</dt><dd>${val(v)}</dd></div>`;
+    const f = (l, v, large) => `<div class="${large ? 'large' : ''}"><dt>${t(l)}</dt><dd dir="auto">${val(v)}</dd></div>`;
     return `<div class="card"><dl class="fiche">
       ${f('Description', p.description, 1)}${f('Objectifs', p.objectifs, 1)}
       ${f('Public cible', p.public_cible)}${f('Lieu', p.lieu)}
@@ -290,16 +303,16 @@ function panel(tab, D, canEdit) {
 
   if (tab === 'activites') {
     return (
-      head('Activités', add('activites', 'Ajouter une activité')) +
+      head(t('Activités'), add('activites', t('Ajouter une activité'))) +
       (D.activites.length
         ? `<div class="liste">${D.activites
             .map(
-              (a) => `<div class="item"><div class="corps"><b>${esc(a.titre)}</b> ${tagStatut(a.statut)}
-        <div class="meta"><span>📅 ${fmtDate(a.date_debut)}${a.date_fin ? ' → ' + fmtDate(a.date_fin) : ''}</span>${a.lieu ? `<span>📍 ${esc(a.lieu)}</span>` : ''}${a.participants != null ? `<span>👥 ${a.participants} participant(s)</span>` : ''}</div>
-        ${a.description ? `<p>${esc(a.description)}</p>` : ''}</div>${actions('activites', a.id)}</div>`
+              (a) => `<div class="item"><div class="corps"><b>${U(a.titre)}</b> ${tagStatut(a.statut)}
+        <div class="meta"><span>📅 ${fmtDate(a.date_debut)}${a.date_fin ? ' ' + arrow + ' ' + fmtDate(a.date_fin) : ''}</span>${a.lieu ? `<span>📍 ${U(a.lieu)}</span>` : ''}${a.participants != null ? `<span>👥 ${t('{n} participant(s)', { n: a.participants })}</span>` : ''}</div>
+        ${a.description ? `<p dir="auto">${esc(a.description)}</p>` : ''}</div>${actions('activites', a.id)}</div>`
             )
             .join('')}</div>`
-        : empty('Aucune activité enregistrée.'))
+        : empty(t('Aucune activité enregistrée.')))
     );
   }
 
@@ -309,81 +322,81 @@ function panel(tab, D, canEdit) {
     const solde = rec - dep;
     const pct = p.budget_prevu ? Math.round((dep / p.budget_prevu) * 100) : null;
     return (
-      head('Finances', add('finances', 'Ajouter une opération')) +
+      head(t('Finances'), add('finances', t('Ajouter une opération'))) +
       `<div class="grid g-stats">
-        <div class="card stat"><b style="font-size:1.25rem">${p.budget_prevu != null ? money(p.budget_prevu) : '—'}</b><span>Budget prévu</span></div>
-        <div class="card stat"><b style="font-size:1.25rem" class="pos">${money(rec)}</b><span>Recettes</span></div>
-        <div class="card stat"><b style="font-size:1.25rem" class="neg">${money(dep)}</b><span>Dépenses${pct !== null ? ` (${pct} % du budget)` : ''}</span></div>
-        <div class="card stat"><b style="font-size:1.25rem" class="${solde < 0 ? 'neg' : 'pos'}">${money(solde)}</b><span>Solde</span></div></div>
-      ${pct !== null && pct > 100 ? '<div class="alerte">⚠ Les dépenses dépassent le budget prévu.</div>' : ''}` +
+        <div class="card stat"><b style="font-size:1.25rem">${p.budget_prevu != null ? money(p.budget_prevu) : '—'}</b><span>${t('Budget prévu')}</span></div>
+        <div class="card stat"><b style="font-size:1.25rem" class="pos">${money(rec)}</b><span>${t('Recettes')}</span></div>
+        <div class="card stat"><b style="font-size:1.25rem" class="neg">${money(dep)}</b><span>${t('Dépenses')}${pct !== null ? t(' ({n} % du budget)', { n: pct }) : ''}</span></div>
+        <div class="card stat"><b style="font-size:1.25rem" class="${solde < 0 ? 'neg' : 'pos'}">${money(solde)}</b><span>${t('Solde')}</span></div></div>
+      ${pct !== null && pct > 100 ? `<div class="alerte">⚠ ${t('Les dépenses dépassent le budget prévu.')}</div>` : ''}` +
       (D.finances.length
-        ? `<div class="scroll"><table class="tbl resp"><thead><tr><th>Date</th><th>Libellé</th><th>Catégorie</th><th class="num">Montant</th><th>Justificatif</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${D.finances
+        ? `<div class="scroll"><table class="tbl resp"><thead><tr><th>${t('Date')}</th><th>${t('Libellé')}</th><th>${t('Catégorie')}</th><th class="num">${t('Montant')}</th><th>${t('Justificatif')}</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${D.finances
             .map(
-              (x) => `<tr><td data-l="Date">${fmtDate(x.date)}</td><td data-l="Libellé">${esc(x.libelle)}</td><td data-l="Catégorie">${val(x.categorie)}</td>
-          <td data-l="Montant" class="num ${x.type === 'recette' ? 'pos' : 'neg'}">${x.type === 'recette' ? '+' : '−'} ${money(x.montant)}</td><td data-l="Justificatif">${val(x.justificatif)}</td>
+              (x) => `<tr><td data-l="${esc(t('Date'))}">${fmtDate(x.date)}</td><td data-l="${esc(t('Libellé'))}">${U(x.libelle)}</td><td data-l="${esc(t('Catégorie'))}">${val(x.categorie)}</td>
+          <td data-l="${esc(t('Montant'))}" class="num ${x.type === 'recette' ? 'pos' : 'neg'}"><bdi>${x.type === 'recette' ? '+' : '−'} ${money(x.montant)}</bdi></td><td data-l="${esc(t('Justificatif'))}">${val(x.justificatif)}</td>
           ${canEdit ? `<td>${actions('finances', x.id)}</td>` : ''}</tr>`
             )
             .join('')}</tbody></table></div>`
-        : empty('Aucune opération enregistrée.'))
+        : empty(t('Aucune opération enregistrée.')))
     );
   }
 
   if (tab === 'documents') {
     return (
-      head('Documents', add('documents', 'Ajouter un document')) +
+      head(t('Documents'), add('documents', t('Ajouter un document'))) +
       (D.documents.length
         ? `<div class="liste">${D.documents
             .map((d) => {
               const lien = d.fichier
-                ? `<a href="/api/files/${d.id}" target="_blank" rel="noopener">📎 ${esc(d.nom_fichier || 'Télécharger')}</a> <span class="hint">(${Math.max(1, Math.round((d.taille || 0) / 1024))} Ko)</span>`
-                : `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">🔗 Ouvrir le lien</a>`;
-              return `<div class="item"><div class="corps"><b>${esc(d.titre)}</b> <span class="tag">${esc(d.type)}</span>
-          <div class="meta"><span>${lien}</span><span>Ajouté par ${esc(d.auteur)} le ${fmtDate((d.created_at || '').slice(0, 10))}</span></div></div>${actions('documents', d.id, !d.fichier || true)}</div>`;
+                ? `<a href="/api/files/${d.id}" target="_blank" rel="noopener">📎 ${U(d.nom_fichier || t('Télécharger'))}</a> <span class="hint">(${Math.max(1, Math.round((d.taille || 0) / 1024))} ${t('Ko')})</span>`
+                : `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">🔗 ${t('Ouvrir le lien')}</a>`;
+              return `<div class="item"><div class="corps"><b>${U(d.titre)}</b> <span class="tag">${esc(tv(d.type))}</span>
+          <div class="meta"><span>${lien}</span><span>${t('Ajouté par {a} le {d}', { a: U(who(d.auteur)), d: fmtDate((d.created_at || '').slice(0, 10)) })}</span></div></div>${actions('documents', d.id)}</div>`;
             })
             .join('')}</div>`
-        : empty('Aucun document. Ajoutez la fiche technique, les conventions, les rapports, les factures…'))
+        : empty(t('Aucun document. Ajoutez la fiche technique, les conventions, les rapports, les factures…')))
     );
   }
 
   if (tab === 'equipe') {
     return (
-      head('Équipe du projet', add('equipe', 'Ajouter un membre')) +
+      head(t('Équipe du projet'), add('equipe', t('Ajouter un membre'))) +
       (D.equipe.length
         ? `<div class="grid g-projets">${D.equipe
             .map(
-              (m) => `<div class="card"><b>${esc(m.nom)}</b><div class="meta"><span>${val(m.role)}</span></div>
-        <div class="meta" style="margin-top:.4rem">${m.telephone ? `<span>📞 ${esc(m.telephone)}</span>` : ''}${m.email ? `<span>✉ ${esc(m.email)}</span>` : ''}</div>
+              (m) => `<div class="card"><b>${U(m.nom)}</b><div class="meta"><span>${val(m.role)}</span></div>
+        <div class="meta" style="margin-top:.4rem">${m.telephone ? `<span>📞 ${LTR(m.telephone)}</span>` : ''}${m.email ? `<span>✉ ${LTR(m.email)}</span>` : ''}</div>
         <div style="margin-top:.6rem">${actions('equipe', m.id)}</div></div>`
             )
             .join('')}</div>`
-        : empty('Aucun membre d’équipe renseigné.'))
+        : empty(t('Aucun membre d’équipe renseigné.')))
     );
   }
 
   if (tab === 'journal') {
     return (
-      head('Journal de suivi', canEdit ? '<button class="btn" data-act="progress">+ Ajouter une mise à jour</button>' : '') +
+      head(t('Journal de suivi'), canEdit ? `<button class="btn" data-act="progress">${t('+ Ajouter une mise à jour')}</button>` : '') +
       (D.journal.length
         ? `<div class="liste">${D.journal
             .map(
-              (j) => `<div class="item"><div class="corps"><div class="meta"><b>${esc(j.auteur)}</b><span>${fmtDT(j.created_at)}</span>${j.progression != null ? `<span class="tag ok">Avancement : ${j.progression} %</span>` : ''}</div><p>${esc(j.texte)}</p></div></div>`
+              (j) => `<div class="item"><div class="corps"><div class="meta"><b>${U(who(j.auteur))}</b><span>${fmtDT(j.created_at)}</span>${j.progression != null ? `<span class="tag ok">${t('Avancement : {n} %', { n: j.progression })}</span>` : ''}</div><p dir="auto">${esc(j.texte)}</p></div></div>`
             )
             .join('')}</div>`
-        : empty('Aucune mise à jour. Le responsable y raconte l’avancement du projet.'))
+        : empty(t('Aucune mise à jour. Le responsable y raconte l’avancement du projet.')))
     );
   }
 
   // commentaires
   return (
-    head('Remarques du bureau', '<button class="btn" data-act="add" data-sec="commentaires">+ Ajouter une remarque</button>') +
+    head(t('Remarques du bureau'), `<button class="btn" data-act="add" data-sec="commentaires">${t('+ Ajouter une remarque')}</button>`) +
     (D.commentaires.length
       ? `<div class="liste">${D.commentaires
           .map(
-            (c) => `<div class="item" style="${c.role === 'bureau' ? 'border-left:4px solid var(--accent)' : ''}"><div class="corps"><div class="meta"><b>${esc(c.auteur)}</b>${c.role === 'bureau' ? '<span class="tag acc">Bureau</span>' : ''}<span>${fmtDT(c.created_at)}</span></div><p>${esc(c.texte)}</p></div>
-        ${ME.role === 'admin' || c.role === 'membre' ? `<div class="act"><button class="btn danger sm" data-act="del" data-sec="commentaires" data-id="${c.id}">Supprimer</button></div>` : ''}</div>`
+            (c) => `<div class="item" style="${c.role === 'bureau' ? 'border-inline-start:4px solid var(--accent)' : ''}"><div class="corps"><div class="meta"><b>${U(who(c.auteur))}</b>${c.role === 'bureau' ? `<span class="tag acc">${t('Bureau')}</span>` : ''}<span>${fmtDT(c.created_at)}</span></div><p dir="auto">${esc(c.texte)}</p></div>
+        ${ME.role === 'admin' || c.role === 'membre' ? `<div class="act"><button class="btn danger sm" data-act="del" data-sec="commentaires" data-id="${c.id}">${t('Supprimer')}</button></div>` : ''}</div>`
           )
           .join('')}</div>`
-      : empty('Aucune remarque pour le moment. Le bureau et le responsable peuvent échanger ici.'))
+      : empty(t('Aucune remarque pour le moment. Le bureau et le responsable peuvent échanger ici.')))
   );
 }
 
@@ -393,11 +406,11 @@ function fieldHtml(f) {
   const req = f.r ? ' required' : '';
   const hint = f.h ? `<span class="hint">${esc(f.h)}</span>` : '';
   let input;
-  if (f.t === 'textarea') input = `<textarea name="${f.n}"${req} ${f.max ? `maxlength="${f.max}"` : ''}>${esc(v)}</textarea>`;
+  if (f.t === 'textarea') input = `<textarea name="${f.n}" dir="auto"${req} ${f.max ? `maxlength="${f.max}"` : ''}>${esc(v)}</textarea>`;
   else if (f.t === 'select') input = `<select name="${f.n}"${req}>${f.o.map((o) => { const [ov, ol] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(ov)}" ${ov === v ? 'selected' : ''}>${esc(ol)}</option>`; }).join('')}</select>`;
   else if (f.t === 'file') input = `<input type="file" name="${f.n}" accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.zip">`;
   else if (f.t === 'number') input = `<input name="${f.n}" type="number" inputmode="decimal" min="${f.min ?? 0}" ${f.max ? `max="${f.max}"` : ''} step="${f.step || 1}" value="${esc(v)}"${req}>`;
-  else input = `<input name="${f.n}" type="${f.t || 'text'}" value="${esc(v)}"${req} ${f.t === 'url' ? 'placeholder="https://…"' : ''} maxlength="${f.max || 300}">`;
+  else input = `<input name="${f.n}" type="${f.t || 'text'}" ${!f.t || f.t === 'text' ? 'dir="auto"' : ''} value="${esc(v)}"${req} ${f.t === 'url' ? 'placeholder="https://…"' : ''} maxlength="${f.max || 300}">`;
   return `<label>${esc(f.l)}${input}${hint}</label>`;
 }
 
@@ -409,7 +422,7 @@ function openModal(title, fields, submitLabel, onSubmit, extraHtml = '') {
     <h2>${esc(title)}</h2>${extraHtml}
     ${fields.map((f) => (f.cols ? `<div class="cols">${f.cols.map(fieldHtml).join('')}</div>` : fieldHtml(f))).join('')}
     <div class="erreur hidden"></div>
-    <div class="pied"><button type="button" class="btn sec" data-close>Annuler</button><button class="btn">${esc(submitLabel)}</button></div></form>`;
+    <div class="pied"><button type="button" class="btn sec" data-close>${t('Annuler')}</button><button class="btn">${esc(submitLabel)}</button></div></form>`;
   document.body.appendChild(ov);
   const form = ov.querySelector('form');
   const err = ov.querySelector('.erreur');
@@ -443,27 +456,27 @@ const fdObj = (fd) => Object.fromEntries([...fd.entries()].filter(([, v]) => typ
 
 function sessionExpired() {
   closeModal();
-  toast('Session expirée. Veuillez vous reconnecter.');
+  toast(t('Session expirée. Veuillez vous reconnecter.'));
   viewLogin();
 }
 
 function projectFields(p = {}) {
   const L = ME.listes;
   return [
-    { n: 'titre', l: 'Titre du projet *', r: 1, v: p.titre, max: 200 },
-    { cols: [{ n: 'categorie', l: 'Catégorie', t: 'select', o: L.categories, v: p.categorie || 'Autre' }, { n: 'statut', l: 'Statut', t: 'select', o: L.statutsProjet, v: p.statut || 'En préparation' }] },
-    { n: 'description', l: 'Description', t: 'textarea', v: p.description, max: 4000 },
-    { n: 'objectifs', l: 'Objectifs', t: 'textarea', v: p.objectifs, max: 4000 },
-    { n: 'public_cible', l: 'Public cible', v: p.public_cible, h: 'Ex. : femmes rurales, enfants de 6 à 12 ans…', max: 500 },
-    { cols: [{ n: 'beneficiaires_prevus', l: 'Bénéficiaires prévus', t: 'number', v: p.beneficiaires_prevus }, { n: 'beneficiaires_atteints', l: 'Bénéficiaires atteints', t: 'number', v: p.beneficiaires_atteints }] },
-    { n: 'lieu', l: 'Lieu', v: p.lieu },
-    { cols: [{ n: 'date_debut', l: 'Date de début', t: 'date', v: p.date_debut }, { n: 'date_fin', l: 'Date de fin prévue', t: 'date', v: p.date_fin }] },
-    { cols: [{ n: 'budget_prevu', l: 'Budget prévu (DH)', t: 'number', step: '0.01', v: p.budget_prevu }, { n: 'progression', l: 'Avancement (%)', t: 'number', max: 100, v: p.progression ?? 0 }] },
-    { n: 'source_financement', l: 'Sources de financement', v: p.source_financement, h: 'Ex. : INDH, commune, dons, cotisations…', max: 500 },
-    { n: 'partenaires', l: 'Partenaires', v: p.partenaires, max: 1000 },
-    { cols: [{ n: 'responsable', l: 'Responsable du projet', v: p.responsable }, { n: 'contact', l: 'Contact (téléphone / e-mail)', v: p.contact }] },
-    { n: 'indicateurs', l: 'Indicateurs de réussite', t: 'textarea', v: p.indicateurs, max: 3000 },
-    { n: 'risques', l: 'Risques et difficultés', t: 'textarea', v: p.risques, max: 3000 },
+    { n: 'titre', l: t('Titre du projet *'), r: 1, v: p.titre, max: 200 },
+    { cols: [{ n: 'categorie', l: t('Catégorie'), t: 'select', o: opts(L.categories), v: p.categorie || 'Autre' }, { n: 'statut', l: t('Statut'), t: 'select', o: opts(L.statutsProjet), v: p.statut || 'En préparation' }] },
+    { n: 'description', l: t('Description'), t: 'textarea', v: p.description, max: 4000 },
+    { n: 'objectifs', l: t('Objectifs'), t: 'textarea', v: p.objectifs, max: 4000 },
+    { n: 'public_cible', l: t('Public cible'), v: p.public_cible, h: t('Ex. : femmes rurales, enfants de 6 à 12 ans…'), max: 500 },
+    { cols: [{ n: 'beneficiaires_prevus', l: t('Bénéficiaires prévus'), t: 'number', v: p.beneficiaires_prevus }, { n: 'beneficiaires_atteints', l: t('Bénéficiaires atteints'), t: 'number', v: p.beneficiaires_atteints }] },
+    { n: 'lieu', l: t('Lieu'), v: p.lieu },
+    { cols: [{ n: 'date_debut', l: t('Date de début'), t: 'date', v: p.date_debut }, { n: 'date_fin', l: t('Date de fin prévue'), t: 'date', v: p.date_fin }] },
+    { cols: [{ n: 'budget_prevu', l: t('Budget prévu (DH)'), t: 'number', step: '0.01', v: p.budget_prevu }, { n: 'progression', l: t('Avancement (%)'), t: 'number', max: 100, v: p.progression ?? 0 }] },
+    { n: 'source_financement', l: t('Sources de financement'), v: p.source_financement, h: t('Ex. : INDH, commune, dons, cotisations…'), max: 500 },
+    { n: 'partenaires', l: t('Partenaires'), v: p.partenaires, max: 1000 },
+    { cols: [{ n: 'responsable', l: t('Responsable du projet'), v: p.responsable }, { n: 'contact', l: t('Contact (téléphone / e-mail)'), v: p.contact }] },
+    { n: 'indicateurs', l: t('Indicateurs de réussite'), t: 'textarea', v: p.indicateurs, max: 3000 },
+    { n: 'risques', l: t('Risques et difficultés'), t: 'textarea', v: p.risques, max: 3000 },
   ];
 }
 
@@ -471,34 +484,34 @@ const SEC = {
   activites: {
     nom: 'activité',
     fields: (a = {}) => [
-      { n: 'titre', l: 'Titre de l’activité *', r: 1, v: a.titre, max: 200 },
-      { n: 'description', l: 'Description', t: 'textarea', v: a.description },
-      { cols: [{ n: 'statut', l: 'Statut', t: 'select', o: ME.listes.statutsActivite, v: a.statut || 'Prévue' }, { n: 'participants', l: 'Participants', t: 'number', v: a.participants }] },
-      { cols: [{ n: 'date_debut', l: 'Date de début', t: 'date', v: a.date_debut }, { n: 'date_fin', l: 'Date de fin', t: 'date', v: a.date_fin }] },
-      { n: 'lieu', l: 'Lieu', v: a.lieu },
+      { n: 'titre', l: t('Titre de l’activité *'), r: 1, v: a.titre, max: 200 },
+      { n: 'description', l: t('Description'), t: 'textarea', v: a.description },
+      { cols: [{ n: 'statut', l: t('Statut'), t: 'select', o: opts(ME.listes.statutsActivite), v: a.statut || 'Prévue' }, { n: 'participants', l: t('Participants'), t: 'number', v: a.participants }] },
+      { cols: [{ n: 'date_debut', l: t('Date de début'), t: 'date', v: a.date_debut }, { n: 'date_fin', l: t('Date de fin'), t: 'date', v: a.date_fin }] },
+      { n: 'lieu', l: t('Lieu'), v: a.lieu },
     ],
   },
   finances: {
     nom: 'opération',
     fields: (x = {}) => [
-      { n: 'type', l: 'Type', t: 'select', o: [['depense', 'Dépense'], ['recette', 'Recette / financement reçu']], v: x.type || 'depense' },
-      { n: 'libelle', l: 'Libellé *', r: 1, v: x.libelle, max: 200 },
-      { cols: [{ n: 'montant', l: 'Montant (DH) *', r: 1, t: 'number', step: '0.01', min: 0.01, v: x.montant }, { n: 'date', l: 'Date', t: 'date', v: x.date }] },
-      { n: 'categorie', l: 'Catégorie', v: x.categorie, h: 'Ex. : matériel, transport, formation, subvention…' },
-      { n: 'justificatif', l: 'Justificatif', v: x.justificatif, h: 'N° de facture, reçu… (le scan peut être ajouté dans Documents)' },
+      { n: 'type', l: t('Type'), t: 'select', o: [['depense', t('Dépense')], ['recette', t('Recette / financement reçu')]], v: x.type || 'depense' },
+      { n: 'libelle', l: t('Libellé *'), r: 1, v: x.libelle, max: 200 },
+      { cols: [{ n: 'montant', l: t('Montant (DH) *'), r: 1, t: 'number', step: '0.01', min: 0.01, v: x.montant }, { n: 'date', l: t('Date'), t: 'date', v: x.date }] },
+      { n: 'categorie', l: t('Catégorie'), v: x.categorie, h: t('Ex. : matériel, transport, formation, subvention…') },
+      { n: 'justificatif', l: t('Justificatif'), v: x.justificatif, h: t('N° de facture, reçu… (le scan peut être ajouté dans Documents)') },
     ],
   },
   equipe: {
     nom: 'membre',
     fields: (m = {}) => [
-      { n: 'nom', l: 'Nom *', r: 1, v: m.nom },
-      { n: 'role', l: 'Rôle dans le projet', v: m.role, h: 'Ex. : animatrice, formatrice, bénévole…' },
-      { cols: [{ n: 'telephone', l: 'Téléphone', v: m.telephone }, { n: 'email', l: 'E-mail', t: 'email', v: m.email }] },
+      { n: 'nom', l: t('Nom *'), r: 1, v: m.nom },
+      { n: 'role', l: t('Rôle dans le projet'), v: m.role, h: t('Ex. : animatrice, formatrice, bénévole…') },
+      { cols: [{ n: 'telephone', l: t('Téléphone'), v: m.telephone }, { n: 'email', l: t('E-mail'), t: 'email', v: m.email }] },
     ],
   },
   commentaires: {
     nom: 'remarque',
-    fields: () => [{ n: 'texte', l: 'Votre message *', t: 'textarea', r: 1, max: 2000 }],
+    fields: () => [{ n: 'texte', l: t('Votre message *'), t: 'textarea', r: 1, max: 2000 }],
   },
 };
 
@@ -510,6 +523,12 @@ async function refresh() {
 const ACT = {
   async loginmode(el) {
     viewLogin(el.dataset.m);
+  },
+  async lang() {
+    setLangPref(getLang() === 'ar' ? 'fr' : 'ar');
+    closeModal();
+    if (!ME) viewLogin(LOGIN_MODE);
+    else await render();
   },
   async logout() {
     try {
@@ -532,40 +551,40 @@ const ACT = {
     window.print();
   },
   newproject() {
-    openModal('Nouveau projet', projectFields(), 'Créer le projet', async (fd) => {
+    openModal(t('Nouveau projet'), projectFields(), t('Créer le projet'), async (fd) => {
       const r = await api('POST', '/projects', fdObj(fd));
-      toast('Projet créé.');
+      toast(t('Projet créé.'));
       CUR = null;
       location.hash = '#/projet/' + r.id;
     });
   },
   editproject() {
-    openModal('Modifier la fiche technique', projectFields(CUR.D.project), 'Enregistrer', async (fd) => {
+    openModal(t('Modifier la fiche technique'), projectFields(CUR.D.project), t('Enregistrer'), async (fd) => {
       await api('PUT', '/projects/' + CUR.id, fdObj(fd));
-      toast('Fiche enregistrée.');
+      toast(t('Fiche enregistrée.'));
       await refresh();
     });
   },
   progress() {
     openModal(
-      'Mise à jour du projet',
+      t('Mise à jour du projet'),
       [
-        { n: 'texte', l: 'Où en est le projet ? *', t: 'textarea', r: 1, max: 3000, h: 'Ce qui a été fait, ce qui est prévu, les difficultés…' },
-        { n: 'progression', l: 'Avancement global (%)', t: 'number', max: 100, v: CUR.D.project.progression },
+        { n: 'texte', l: t('Où en est le projet ? *'), t: 'textarea', r: 1, max: 3000, h: t('Ce qui a été fait, ce qui est prévu, les difficultés…') },
+        { n: 'progression', l: t('Avancement global (%)'), t: 'number', max: 100, v: CUR.D.project.progression },
       ],
-      'Publier la mise à jour',
+      t('Publier la mise à jour'),
       async (fd) => {
         await api('POST', `/projects/${CUR.id}/journal`, fdObj(fd));
-        toast('Mise à jour enregistrée.');
+        toast(t('Mise à jour enregistrée.'));
         CUR.tab = 'journal';
         await refresh();
       }
     );
   },
   async delproject() {
-    if (!confirm(`Supprimer définitivement le projet « ${CUR.D.project.titre} » et toutes ses données ? Cette action est irréversible.`)) return;
+    if (!confirm(t('Supprimer définitivement le projet « {titre} » et toutes ses données ? Cette action est irréversible.', { titre: CUR.D.project.titre }))) return;
     await api('DELETE', '/projects/' + CUR.id);
-    toast('Projet supprimé.');
+    toast(t('Projet supprimé.'));
     CUR = null;
     location.hash = '#/';
   },
@@ -573,9 +592,9 @@ const ACT = {
     const sec = el.dataset.sec;
     if (sec === 'documents') return docModal();
     const s = SEC[sec];
-    openModal('Ajouter : ' + s.nom, s.fields(), 'Ajouter', async (fd) => {
+    openModal(t('Ajouter : {nom}', { nom: t(s.nom) }), s.fields(), t('Ajouter'), async (fd) => {
       await api('POST', `/projects/${CUR.id}/${sec}`, fdObj(fd));
-      toast('Ajouté.');
+      toast(t('Ajouté.'));
       await refresh();
     });
   },
@@ -585,47 +604,47 @@ const ACT = {
     const item = CUR.D[sec].find((x) => x.id === id);
     if (!item) return;
     if (sec === 'documents') return docModal(item);
-    openModal('Modifier : ' + SEC[sec].nom, SEC[sec].fields(item), 'Enregistrer', async (fd) => {
+    openModal(t('Modifier : {nom}', { nom: t(SEC[sec].nom) }), SEC[sec].fields(item), t('Enregistrer'), async (fd) => {
       await api('PUT', `/projects/${CUR.id}/${sec}/${id}`, fdObj(fd));
-      toast('Modifications enregistrées.');
+      toast(t('Modifications enregistrées.'));
       await refresh();
     });
   },
   async del(el) {
-    if (!confirm('Supprimer cet élément ?')) return;
+    if (!confirm(t('Supprimer cet élément ?'))) return;
     await api('DELETE', `/projects/${CUR.id}/${el.dataset.sec}/${el.dataset.id}`);
-    toast('Supprimé.');
+    toast(t('Supprimé.'));
     await refresh();
   },
   compte() {
     openModal(
-      'Mon compte',
+      t('Mon compte'),
       [
-        { n: 'ancien', l: 'Mot de passe actuel', t: 'password', r: 1 },
-        { n: 'nouveau', l: 'Nouveau mot de passe', t: 'password', r: 1, h: '8 caractères minimum.' },
+        { n: 'ancien', l: t('Mot de passe actuel'), t: 'password', r: 1 },
+        { n: 'nouveau', l: t('Nouveau mot de passe'), t: 'password', r: 1, h: t('8 caractères minimum.') },
       ],
-      'Changer le mot de passe',
+      t('Changer le mot de passe'),
       async (fd) => {
         await api('POST', '/me/password', fdObj(fd));
-        toast('Mot de passe modifié.');
+        toast(t('Mot de passe modifié.'));
       }
     );
   },
   resetpw(el) {
     openModal(
-      'Nouveau mot de passe pour ' + el.dataset.nom,
-      [{ n: 'password', l: 'Nouveau mot de passe', t: 'text', r: 1, h: '8 caractères minimum. Communiquez-le à la personne, qui pourra ensuite le changer.' }],
-      'Réinitialiser',
+      t('Nouveau mot de passe pour {nom}', { nom: el.dataset.nom }),
+      [{ n: 'password', l: t('Nouveau mot de passe'), t: 'text', r: 1, h: t('8 caractères minimum. Communiquez-le à la personne, qui pourra ensuite le changer.') }],
+      t('Réinitialiser'),
       async (fd) => {
         await api('POST', `/users/${el.dataset.id}/password`, fdObj(fd));
-        toast('Mot de passe réinitialisé.');
+        toast(t('Mot de passe réinitialisé.'));
       }
     );
   },
   async deluser(el) {
-    if (!confirm(`Supprimer le compte de ${el.dataset.nom} ET tous ses projets ? Action irréversible.`)) return;
+    if (!confirm(t('Supprimer le compte de {nom} ET tous ses projets ? Action irréversible.', { nom: el.dataset.nom }))) return;
     await api('DELETE', '/users/' + el.dataset.id);
-    toast('Compte supprimé.');
+    toast(t('Compte supprimé.'));
     viewMembers();
   },
 };
@@ -635,12 +654,12 @@ function docModal(item) {
   const editing = !!item;
   const hasFile = editing && item.fichier;
   const fields = [
-    { n: 'titre', l: 'Titre du document *', r: 1, v: item?.titre, max: 200 },
-    { n: 'type', l: 'Type de document', t: 'select', o: L.typesDoc, v: item?.type || 'Autre' },
+    { n: 'titre', l: t('Titre du document *'), r: 1, v: item?.titre, max: 200 },
+    { n: 'type', l: t('Type de document'), t: 'select', o: opts(L.typesDoc), v: item?.type || 'Autre' },
   ];
-  if (!hasFile) fields.push({ n: 'url', l: 'Lien (Google Drive, OneDrive…)', t: 'url', v: item?.url, h: 'Le lien doit permettre à l’équipe et au bureau d’ouvrir le document.' });
-  if (!editing && ME.fichiers) fields.push({ n: 'file', l: 'Ou déposer un fichier (15 Mo max)', t: 'file', h: 'PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP.' });
-  openModal(editing ? 'Modifier le document' : 'Ajouter un document', fields, editing ? 'Enregistrer' : 'Ajouter', async (fd) => {
+  if (!hasFile) fields.push({ n: 'url', l: t('Lien (Google Drive, OneDrive…)'), t: 'url', v: item?.url, h: t('Le lien doit permettre à l’équipe et au bureau d’ouvrir le document.') });
+  if (!editing && ME.fichiers) fields.push({ n: 'file', l: t('Ou déposer un fichier (15 Mo max)'), t: 'file', h: t('PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP.') });
+  openModal(editing ? t('Modifier le document') : t('Ajouter un document'), fields, editing ? t('Enregistrer') : t('Ajouter'), async (fd) => {
     if (editing) {
       await api('PUT', `/projects/${CUR.id}/documents/${item.id}`, fdObj(fd));
     } else {
@@ -655,7 +674,7 @@ function docModal(item) {
         await api('POST', `/projects/${CUR.id}/documents`, fdObj(fd));
       }
     }
-    toast('Document enregistré.');
+    toast(t('Document enregistré.'));
     await refresh();
   });
 }
@@ -664,13 +683,13 @@ function docModal(item) {
 async function viewMembers() {
   const { users } = await api('GET', '/users');
   shell(
-    `<div class="bar"><div><h1>Responsables de projet</h1><p>${users.length} compte(s) créé(s) avec le code d’accès.</p></div></div>
-    ${users.length ? `<div class="scroll"><table class="tbl resp"><thead><tr><th>Nom</th><th>E-mail</th><th>Projets</th><th>Inscrit le</th><th></th></tr></thead><tbody>${users
+    `<div class="bar"><div><h1>${t('Responsables de projet')}</h1><p>${t('{n} compte(s) créé(s) avec le code d’accès.', { n: users.length })}</p></div></div>
+    ${users.length ? `<div class="scroll"><table class="tbl resp"><thead><tr><th>${t('Nom')}</th><th>${t('E-mail')}</th><th>${t('Projets')}</th><th>${t('Inscrit le')}</th><th></th></tr></thead><tbody>${users
       .map(
-        (u) => `<tr><td data-l="Nom"><b>${esc(u.nom)}</b></td><td data-l="E-mail">${esc(u.email)}</td><td data-l="Projets">${u.nb_projets}</td><td data-l="Inscrit le">${fmtDate(u.created_at.slice(0, 10))}</td>
-      <td><div class="act"><button class="btn sec sm" data-act="resetpw" data-id="${u.id}" data-nom="${esc(u.nom)}">Mot de passe</button> <button class="btn danger sm" data-act="deluser" data-id="${u.id}" data-nom="${esc(u.nom)}">Supprimer</button></div></td></tr>`
+        (u) => `<tr><td data-l="${esc(t('Nom'))}"><b>${U(u.nom)}</b></td><td data-l="${esc(t('E-mail'))}">${LTR(u.email)}</td><td data-l="${esc(t('Projets'))}">${u.nb_projets}</td><td data-l="${esc(t('Inscrit le'))}">${fmtDate(u.created_at.slice(0, 10))}</td>
+      <td><div class="act"><button class="btn sec sm" data-act="resetpw" data-id="${u.id}" data-nom="${esc(u.nom)}">${t('Mot de passe')}</button> <button class="btn danger sm" data-act="deluser" data-id="${u.id}" data-nom="${esc(u.nom)}">${t('Supprimer')}</button></div></td></tr>`
       )
-      .join('')}</tbody></table></div>` : '<div class="card vide">Personne ne s’est encore inscrit.</div>'}`,
+      .join('')}</tbody></table></div>` : `<div class="card vide">${t('Personne ne s’est encore inscrit.')}</div>`}`,
     'membres'
   );
 }
@@ -678,13 +697,13 @@ async function viewMembers() {
 async function viewActivity() {
   const { historique } = await api('GET', '/historique');
   shell(
-    `<div class="bar"><div><h1>Activité récente</h1><p>Les 60 dernières modifications, tous projets confondus.</p></div></div>
+    `<div class="bar"><div><h1>${t('Activité récente')}</h1><p>${t('Les 60 dernières modifications, tous projets confondus.')}</p></div></div>
     ${historique.length ? `<div class="liste">${historique
       .map(
-        (h) => `<div class="item"><div class="corps"><div class="meta"><b>${esc(h.acteur)}</b><span>${fmtDT(h.created_at)}</span></div>
-      <p><b>${esc(h.action)}</b>${h.projet_titre ? ` · ${h.project_id ? `<a href="#/projet/${h.project_id}">${esc(h.projet_titre)}</a>` : esc(h.projet_titre)}` : ''}${h.detail ? `<br><span class="hint">${esc(h.detail)}</span>` : ''}</p></div></div>`
+        (h) => `<div class="item"><div class="corps"><div class="meta"><b>${U(who(h.acteur))}</b><span>${fmtDT(h.created_at)}</span></div>
+      <p><b>${esc(tv(h.action))}</b>${h.projet_titre ? ` · ${h.project_id ? `<a href="#/projet/${h.project_id}">${U(h.projet_titre)}</a>` : U(h.projet_titre)}` : ''}${h.detail ? `<br><span class="hint">${U(tdet(h.detail))}</span>` : ''}</p></div></div>`
       )
-      .join('')}</div>` : '<div class="card vide">Aucune activité pour le moment.</div>'}`,
+      .join('')}</div>` : `<div class="card vide">${t('Aucune activité pour le moment.')}</div>`}`,
     'activite'
   );
 }
@@ -744,11 +763,11 @@ async function render() {
     if (ex.status === 401) return sessionExpired();
     if (ex.status === 404 && CUR) {
       CUR = null;
-      toast('Projet introuvable.');
+      toast(t('Projet introuvable.'));
       location.hash = '#/';
       return;
     }
-    $app.innerHTML = `<div class="login"><div class="card"><h2>Oups</h2><p>${esc(ex.message)}</p><button class="btn" onclick="location.reload()">Recharger</button></div></div>`;
+    $app.innerHTML = `<div class="login"><div class="card"><h2>${t('Oups')}</h2><p>${esc(ex.message)}</p><button class="btn" onclick="location.reload()">${t('Recharger')}</button></div></div>`;
   }
 }
 window.addEventListener('hashchange', render);
