@@ -20,7 +20,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .brand{font-family:Georgia,serif;font-size:1.15rem;font-weight:700;color:#fff;text-decoration:none;display:flex;align-items:center;gap:.5rem}
 .brand small{display:block;font:400 .72rem system-ui,sans-serif;opacity:.8;margin-top:-2px}
 .logo{width:34px;height:34px;border-radius:50%;background:var(--accent);display:grid;place-items:center;font-weight:700}
-.nav{display:flex;gap:.25rem;margin-left:auto;flex-wrap:wrap;align-items:center}
+.nav{display:flex;gap:.25rem;margin-inline-start:1rem;flex-wrap:wrap;align-items:center}
 .nav a,.nav button{background:none;border:0;color:#fff;padding:.4rem .7rem;border-radius:8px;cursor:pointer;text-decoration:none;font-size:.95rem}
 .nav a:hover,.nav button:hover,.nav a.on{background:rgba(255,255,255,.16)}
 .who{font-size:.85rem;opacity:.85;padding:0 .4rem}
@@ -193,3 +193,19 @@ html[dir="rtl"] .brand small{font-family:"Segoe UI",Tahoma,Arial,sans-serif}
 .chat-compose{display:flex;gap:.6rem;align-items:flex-end;padding:.8rem 1rem;border-top:1px solid var(--line);background:var(--card)}
 .chat-compose textarea{min-height:48px;max-height:160px;flex:1}
 @media(max-width:560px){.msg{max-width:92%}.chat-compose{flex-direction:column;align-items:stretch}}
+
+
+/* Menu utilisateur */
+.usermenu{position:relative;margin-inline-start:auto}
+.ubtn{display:flex;align-items:center;gap:.5rem;background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:999px;padding:.25rem .7rem .25rem .3rem;cursor:pointer;font-size:.9rem}
+.ubtn:hover{background:rgba(255,255,255,.22)}
+.ubtn .av{width:28px;height:28px;border-radius:50%;background:var(--accent);display:grid;place-items:center;font-weight:700}
+.ubtn .un{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.udrop{position:absolute;inset-inline-end:0;top:calc(100% + 8px);min-width:200px;background:#fff;color:var(--text,#222);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.2);padding:.4rem;z-index:30}
+.udrop[hidden]{display:none}
+.udrop .uhead{padding:.5rem .7rem;border-bottom:1px solid #eee;margin-bottom:.3rem;display:flex;flex-direction:column}
+.udrop .uhead small{color:#777}
+.udrop button{display:block;width:100%;text-align:start;background:none;border:0;padding:.55rem .7rem;border-radius:8px;cursor:pointer;font-size:.95rem;color:inherit}
+.udrop button:hover{background:#f3efe6}
+.udrop button.out{color:#b3261e}
+@media(max-width:640px){.topbar .in{gap:.4rem}.nav{order:3;width:100%;margin:0}.nav a{flex:1;text-align:center}.ubtn .un{display:none}}

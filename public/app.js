@@ -80,13 +80,18 @@ function shell(inner, active) {
   <header class="topbar"><div class="in">
     <a class="brand" href="#/"><img class="logo-img" src="/logo-icon.png" alt=""><span>${t('Nissae Souss')}<small>${t('Suivi des projets')}</small></span></a>
     <nav class="nav">
-      ${lk('', admin ? t('Tableau de bord') : t('Mes projets'), 'home')}
+      ${lk('', (admin ? t('Tableau de bord') : t('Mes projets')), 'home')}
       ${admin ? lk('membres', t('Responsables'), 'membres') + lk('activite', t('Activité récente'), 'activite') : ''}
-      <span class="who">${U(who(ME.nom))}</span>
-      ${admin ? '' : `<button data-act="compte">${t('Mon compte')}</button>`}
-      <button data-act="lang" lang="${ar ? 'fr' : 'ar'}">${ar ? 'Français' : 'العربية'}</button>
-      <button data-act="logout">${t('Déconnexion')}</button>
-    </nav></div></header>
+    </nav>
+    <div class="usermenu">
+      <button class="ubtn" data-act="menu" aria-haspopup="true"><span class="av">${esc((who(ME.nom) || '?').trim().charAt(0).toUpperCase())}</span><span class="un">${U(who(ME.nom))}</span><span class="car">▾</span></button>
+      <div class="udrop" hidden>
+        <div class="uhead"><b>${U(who(ME.nom))}</b><small>${admin ? t('Bureau') : t('Responsable')}</small></div>
+        ${admin ? '' : `<button data-act="compte">${t('Mon compte')}</button>`}
+        <button data-act="lang" lang="${ar ? 'fr' : 'ar'}">${ar ? 'Français' : 'العربية'}</button>
+        <button data-act="logout" class="out">${t('Déconnexion')}</button>
+      </div>
+    </div></div></header>
   <main>${inner}</main>`;
   window.scrollTo(0, 0);
 }
@@ -603,6 +608,10 @@ const ACT = {
   async loginmode(el) {
     viewLogin(el.dataset.m);
   },
+  menu(el) {
+    const d = el.parentNode.querySelector('.udrop');
+    d.hidden = !d.hidden;
+  },
   async lang() {
     setLangPref(getLang() === 'ar' ? 'fr' : 'ar');
     closeModal();
@@ -834,6 +843,7 @@ async function viewActivity() {
 
 /* ---------- Événements ---------- */
 document.addEventListener('click', async (e) => {
+  if (!e.target.closest('.usermenu')) document.querySelectorAll('.udrop').forEach((d) => (d.hidden = true));
   const el = e.target.closest('[data-act]');
   if (!el || !ACT[el.dataset.act]) return;
   try {
