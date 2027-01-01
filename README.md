@@ -1,98 +1,88 @@
 # Nissae Souss — Suivi des projets
 
-Application web **en français** pour suivre tous les projets de l'association, hébergée **gratuitement sur Cloudflare** (Pages + D1).
+Application web (français + arabe) pour suivre les projets de l'association. Hébergée sur **Cloudflare Workers** (gratuit) avec une base **D1**. Les fichiers (justificatifs, documents) sont stockés dans D1 : gratuit, sans carte bancaire.
 
-## Comment ça marche
+- **Responsables de projet** : créent leur compte avec le code d'accès, gèrent leurs projets (fiche, activités, finances, documents, équipe, suivi) et ne voient que les leurs.
+- **Bureau** : mot de passe commun + nom de la personne à chaque connexion (pour savoir qui a décidé quoi). Voit tout, approuve les suppressions, écrit des remarques, gère les comptes.
 
-| Qui | Comment il entre | Ce qu'il voit |
-|---|---|---|
-| **Responsable de projet** | Lien du site + **code d'accès** de l'association → il crée son compte (nom, e-mail, mot de passe) | **Uniquement ses propres projets** |
-| **Bureau (vous)** | Onglet « Bureau » + **mot de passe du bureau** | **Tous les projets** de tous les responsables, en lecture, avec possibilité de laisser des remarques |
+## Fichiers
 
-Chaque projet contient : **fiche technique** (description, objectifs, public cible, bénéficiaires, lieu, dates, budget, financeurs, partenaires, indicateurs, risques), **activités**, **finances** (recettes/dépenses, solde, alerte de dépassement), **documents** (liens ou fichiers), **équipe**, **journal de suivi** (mises à jour + avancement en %), et **remarques du bureau**.
+| Fichier | Rôle |
+|---|---|
+| `src/worker.js` | Point d'entrée : `/api/*` → API, le reste → pages statiques |
+| `functions/api/[[path]].js` | Toute l'API (sessions, projets, finances, e-mails…) |
+| `public/` | Interface (`app.js`, `i18n.js`, `style.css`, `index.html`, logos, `_headers`) |
+| `schema.sql` | Base de données complète (**nouvelle installation** uniquement) |
+| `schema-console.sql` | Même schéma, sans commentaires, pour la console D1 (qui écrase les retours à la ligne) |
+| `migration-4.sql` | Ajoute les 2 tables de fichiers à une base créée avant cette version |
+| `tests/smoke.mjs` | Test automatique (`npm run dev`, puis `npm test`) |
 
-Pour vous : tableau de bord (nombre de projets, budget, projets « à relancer » sans mise à jour depuis 30 jours), filtres, liste des responsables (réinitialisation de mot de passe), et **activité récente** (qui a modifié quoi).
+## Installation (nouvelle base)
 
-L'isolation est faite **côté serveur** : un responsable ne peut techniquement pas lire ni modifier le projet d'un autre.
+1. **D1** : créez la base, puis collez `schema.sql` dans sa console et exécutez-le.
+2. **Fichiers** : rien à créer. Les fichiers sont enregistrés dans D1 (tables `fichiers_meta` et `fichiers_data`, déjà dans `schema.sql`).
+3. `wrangler.jsonc` doit contenir (votre vrai `database_id` à la place de l'exemple) :
+   ```jsonc
+   {
+     "name": "project-management",
+     "main": "src/worker.js",
+     "compatibility_date": "2025-01-01",
+     "keep_vars": true,
+     "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+     "d1_databases": [{ "binding": "DB", "database_name": "nissae-suivi-v2", "database_id": "VOTRE_ID" }]
+   }
+   ```
+4. **Secrets** (Worker → Settings → Variables and Secrets, type **Secret**, jamais « Text ») :
 
----
+   | Nom | Contenu |
+   |---|---|
+   | `ACCESS_CODE` | code remis aux responsables pour créer leur compte |
+   | `ADMIN_PASSWORD` | mot de passe commun du bureau |
+   | `SESSION_SECRET` | longue phrase aléatoire (40 caractères ou plus) |
+   | `BREVO_API_KEY` + `MAIL_FROM` | e-mail « mot de passe oublié » (voir plus bas) |
+   | `MAIL_FROM_NAME` | facultatif, nom affiché de l'expéditeur |
+   | `PBKDF2_ITER` | facultatif, voir « Limite de calcul » |
 
-## Déploiement « Workers » (méthode actuelle de Cloudflare — à privilégier)
+## Mise à jour d'une base existante
 
-Le dépôt contient `wrangler.jsonc` et `src/worker.js`. Dans `wrangler.jsonc`, remplacez `COLLEZ-ICI-LID-DE-VOTRE-BASE-D1` par l'identifiant (Database ID) de votre base D1, et gardez `"name"` identique au nom de votre projet Cloudflare. Commande de déploiement : `npx wrangler deploy`. Les trois secrets (`ACCESS_CODE`, `ADMIN_PASSWORD`, `SESSION_SECRET`) se règlent dans *Settings → Variables and Secrets* du projet. La liaison D1 est déjà définie dans le fichier.
+Dans la console D1, collez `migration-4.sql` (2 instructions, sans danger si répété).
 
-## Déploiement « Pages » (ancienne méthode, ≈ 20 minutes, gratuit)
+## E-mail « mot de passe oublié »
 
-### Ce qu'il vous faut
-- Un compte gratuit sur https://dash.cloudflare.com
-- Un compte gratuit GitHub (ou, sinon, Node.js sur votre ordinateur — voir « Option B »)
+Réservé aux responsables. Créez un compte gratuit [Brevo](https://www.brevo.com) (300 e-mails/jour), créez un expéditeur et une clé API, puis ajoutez les secrets `BREVO_API_KEY` et `MAIL_FROM` (l'adresse validée chez Brevo). Variante : `RESEND_API_KEY` + `MAIL_FROM`.
+Testez avec votre propre adresse : certains fournisseurs refusent les expéditeurs gratuits (gmail…). Sans configuration, la page de connexion renvoie vers le bureau, qui peut changer un mot de passe depuis « Responsables ».
 
-### Option A — Via GitHub (la plus simple, tout se fait dans le navigateur)
+## Sécurité et traçabilité
 
-**1. Mettre le code sur GitHub**
-Créez un dépôt **privé** sur github.com, puis envoyez-y tout le contenu de ce dossier (bouton « Add file → Upload files »).
+- **Sessions révocables** : la déconnexion, le changement de mot de passe, la désactivation du compte et le changement de `ADMIN_PASSWORD` coupent immédiatement les sessions concernées.
+- **Tentatives de connexion** : comptées avant la vérification ; 8 par compte et par adresse, 10 pour le bureau, par 15 minutes.
+- **Finances** : chaque opération exige sa pièce justificative ; modification et suppression sont journalisées avec anciennes et nouvelles valeurs ; une opération supprimée n'est jamais effacée (ni sa pièce) et les anciennes pièces remplacées sont conservées.
+- **Comptes** : on désactive, on ne supprime pas (les projets restent).
+- **Projets** : la suppression d'un projet par un responsable doit être approuvée par le bureau.
+- **Mots de passe** : PBKDF2-SHA256, 100 000 itérations.
 
-**2. Créer la base de données**
-Cloudflare → *Storage & Databases* → *D1 SQL Database* → **Create** → nom : `nissae-suivi`.
-Ouvrez-la → onglet **Console** → copiez-collez **tout le contenu du fichier `schema.sql`** → **Execute**.
+## Fichiers : stockage et limites
 
-**3. Créer le site**
-Cloudflare → *Workers & Pages* → **Create** → onglet **Pages** → **Connect to Git** → choisissez votre dépôt.
-- Framework preset : *None*
-- Build command : *(laisser vide)*
-- Build output directory : `public`
-→ **Save and Deploy**.
+- Chaque fichier est enregistré dans D1 avec son empreinte SHA-256 ; il ne dépend d'aucun lien externe et personne ne peut le modifier après coup. Les pièces financières remplacées ou supprimées sont conservées.
+- **3 Mo maximum par fichier.** Les grosses photos sont réduites automatiquement avant l'envoi (jusqu'à 1800 px). Les PDF scannés lourds doivent être compressés.
+- **Place** : la base gratuite offre 5 Go, partagés entre les données et les fichiers (~3,7 Go de fichiers utiles). Surveillez la taille dans Cloudflare → D1 → votre base → Overview.
+- Si la base approche de sa limite, on peut ajouter R2 (liaison `FILES` dans `wrangler.jsonc`) ou Supabase (`SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_BUCKET`) : le code les utilise automatiquement à la place de D1. Les fichiers déjà enregistrés dans D1 restent lisibles seulement tant que D1 est utilisé : ne changez pas sans me demander comment migrer.
+- Sans aucun fichier, vous pouvez aussi utiliser des liens `https://`.
 
-**4. Relier la base et définir les mots de passe**
-Projet Pages → **Settings** :
-- **Bindings → Add → D1 database** : nom de variable `DB`, base `nissae-suivi`.
-- **Variables and Secrets → Add** (type *Secret*) :
-  - `ACCESS_CODE` : le code que vous donnerez aux responsables de projet
-  - `ADMIN_PASSWORD` : **votre** mot de passe du bureau
-  - `SESSION_SECRET` : une longue suite de caractères aléatoires (40+), par exemple générée par un gestionnaire de mots de passe
-- (Appliquez pour *Production*.) Puis **Deployments → Retry deployment** pour que les réglages soient pris en compte.
+## Limite de calcul (offre gratuite)
 
-**5. C'est en ligne** à l'adresse `https://nom-du-projet.pages.dev`. Envoyez ce lien + le code d'accès aux responsables de projet.
+Le plan gratuit limite le temps de calcul par requête. Après le déploiement, ouvrez Workers → votre Worker → Metrics et cherchez des erreurs « Exceeded CPU Time Limits » lors des connexions/inscriptions. S'il y en a : passer au plan payant (5 $/mois) est la meilleure solution ; à défaut, définissez le secret `PBKDF2_ITER` (par ex. `50000`, minimum 10 000). Il s'applique aux nouveaux mots de passe ; les anciens gardent leur valeur.
 
-### Option B — En ligne de commande
-```bash
-npm i -g wrangler && wrangler login
-wrangler d1 create nissae-suivi
-wrangler d1 execute nissae-suivi --remote --file=schema.sql
-wrangler pages project create nissae-suivi --production-branch=main
-wrangler pages secret put ACCESS_CODE --project-name=nissae-suivi
-wrangler pages secret put ADMIN_PASSWORD --project-name=nissae-suivi
-wrangler pages secret put SESSION_SECRET --project-name=nissae-suivi
-wrangler pages deploy public --project-name=nissae-suivi
+## Données personnelles
+
+Les listes de bénéficiaires, surtout si elles concernent des enfants, sont des données personnelles : au Maroc, la loi 09-08 et la CNDP imposent déclaration/autorisation et mesures de protection. Déposez ces fichiers dans l'application (accès réservé au responsable et au bureau) plutôt que par liens Drive publics, et vérifiez vos obligations auprès de la CNDP.
+
+## Développement local
+
 ```
-Puis, dans le tableau de bord Cloudflare, ajoutez la liaison D1 `DB` (étape 4 de l'option A, § « Bindings ») et redéployez.
-
-> ⚠ Le glisser-déposer du dossier dans le tableau de bord ne fonctionne **pas** ici : il n'envoie pas le dossier `functions` (le serveur). Utilisez l'option A ou B.
-
-### Facultatif : dépôt de fichiers (R2)
-Sans cette étape, les responsables ajoutent des **liens** (Google Drive, OneDrive…) vers leurs documents, ce qui fonctionne très bien. Pour permettre aussi le **dépôt direct de fichiers** (PDF, photos, Word, Excel… 15 Mo max) :
-1. Cloudflare → *R2 Object Storage* → créer un bucket `nissae-fichiers` (R2 demande l'ajout d'un moyen de paiement mais reste gratuit dans les limites : 10 Go).
-2. Projet Pages → Settings → Bindings → **R2 bucket** : variable `FILES` → `nissae-fichiers`. Redéployez.
-
----
-
-## Utilisation courante
-- **Changer le code d'accès** (ex. : si un ancien membre part) : modifiez `ACCESS_CODE` dans Cloudflare. Les comptes existants continuent de fonctionner ; seuls les nouveaux inscrits ont besoin du nouveau code.
-- **Un responsable a oublié son mot de passe** : onglet *Responsables* → *Mot de passe* → donnez-lui le nouveau.
-- **Un responsable quitte l'association** : onglet *Responsables* → *Supprimer* (supprime aussi ses projets — exportez/imprimez d'abord si besoin).
-- **Imprimer une fiche** : ouvrez le projet → *Imprimer* (ou « Enregistrer en PDF »).
-
-## Limites gratuites (largement suffisantes pour une association)
-D1 gratuit : 5 millions de lectures et 100 000 écritures par jour, 5 Go de stockage. Pages : 500 déploiements par mois.
-
-## Sécurité
-Mots de passe chiffrés (PBKDF2), sessions signées en cookie sécurisé, blocage après 10 tentatives échouées en 15 min, protection contre les requêtes intempestives venant d'autres sites, tous les textes saisis sont échappés. Conseil : choisissez un `ADMIN_PASSWORD` long et unique, et ne mettez **jamais** les secrets dans GitHub.
-
-## Contenu du dossier
-```
-public/            site (index.html, app.js, style.css, _headers)
-functions/api/     serveur (API, comptes, isolation des projets)
-schema.sql         structure de la base de données
-src/worker.js      point d'entrée Workers
-wrangler.jsonc     configuration Workers
+npm install
+cp .dev.vars.example .dev.vars
+npm run db:local
+npm run dev        # http://localhost:8787
+npm test           # dans un autre terminal
 ```

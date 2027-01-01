@@ -221,11 +221,17 @@ async function verifyToken(token, secret) {
   }
 }
 
-async function hashPassword(pw, saltB64) {
+// Nombre d'itérations PBKDF2 : 100 000 par défaut (maximum accepté par Cloudflare).
+// Il est mémorisé pour chaque compte ; on ne l'abaisse (variable PBKDF2_ITER) qu'en cas d'erreur « Exceeded CPU ».
+const iterFor = (env) => {
+  const n = parseInt(env.PBKDF2_ITER, 10);
+  return n >= 10000 && n <= 100000 ? n : 100000;
+};
+async function hashPassword(pw, saltB64, iter = 100000) {
   const salt = saltB64 ? b64uToBytes(saltB64) : crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256);
-  return { hash: b64u(bits), salt: b64u(salt) };
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, key, 256);
+  return { hash: b64u(bits), salt: b64u(salt), iter };
 }
 
 function sessionCookie(token, maxAge) {
@@ -263,11 +269,11 @@ function validate(spec, body, partial = false) {
         break;
       case 'd':
         v = String(v);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) return { error: `« ${label} » doit être une date valide.` };
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)) || new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) !== v || v < '1990-01-01' || v > '2100-12-31') return { error: `« ${label} » doit être une date valide.` };
         break;
       case 'u':
         v = String(v).trim();
-        if (v.length > 2000 || !/^https?:\/\/[^\s]+$/i.test(v)) return { error: `« ${label} » doit être un lien commençant par http:// ou https://.` };
+        if (v.length > 2000 || !/^https:\/\/[^\s\/@]+\.[^\s\/@]{2,}(\/[^\s]*)?$/i.test(v)) return { error: `« ${label} » doit être un lien valide commençant par https://.` };
         break;
     }
     out[k] = v;
@@ -283,31 +289,57 @@ function checkDates(d) {
 }
 
 /* ---------- Limitation des tentatives ---------- */
-async function tooMany(db, ip) {
-  const since = Date.now() - 15 * 60 * 1000;
-  const r = await db.prepare('SELECT COUNT(*) AS c FROM tentatives WHERE ip=? AND ts>?').bind(ip, since).first();
-  return (r?.c || 0) >= 10;
+// La tentative est enregistrée AVANT la vérification (impossible de contourner par des requêtes simultanées).
+async function rate(db, key, limit) {
+  const t = Date.now();
+  await db.prepare('INSERT INTO tentatives (ip, ts) VALUES (?, ?)').bind(key, t).run();
+  const r = await db.prepare('SELECT COUNT(*) AS c FROM tentatives WHERE ip=? AND ts>?').bind(key, t - 15 * 60 * 1000).first();
+  if (Math.random() < 0.05) await db.prepare('DELETE FROM tentatives WHERE ts<?').bind(t - 24 * 3600 * 1000).run();
+  return (r?.c || 0) <= limit;
 }
-async function recordFail(db, ip) {
-  await db.batch([
-    db.prepare('INSERT INTO tentatives (ip, ts) VALUES (?, ?)').bind(ip, Date.now()),
-    db.prepare('DELETE FROM tentatives WHERE ts<?').bind(Date.now() - 24 * 3600 * 1000),
-  ]);
-}
+const clearRate = (db, key) => db.prepare('DELETE FROM tentatives WHERE ip=?').bind(key).run();
+const TOO_MANY = 'Trop de tentatives. Réessayez dans quelques minutes.';
 
-/* ---------- Session ---------- */
-async function getSession(request, env) {
+/* ---------- Sessions (enregistrées en base : révocables) ---------- */
+const adminFp = async (env) => (await sha256hex('adm:' + env.ADMIN_PASSWORD)).slice(0, 16);
+
+async function createSession(env, { uid, role, nom }) {
+  const sid = b64u(crypto.getRandomValues(new Uint8Array(24)));
+  const days = role === 'admin' ? 7 : 30;
+  const exp = Math.floor(Date.now() / 1000) + days * 86400;
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO sessions (id, user_id, role, nom, fp, expires_at) VALUES (?,?,?,?,?,?)').bind(
+      sid, uid ?? null, role, nom, role === 'admin' ? await adminFp(env) : null, exp
+    ),
+    env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(Math.floor(Date.now() / 1000)),
+  ]);
+  return sessionCookie(await signToken({ sid, exp }, env.SESSION_SECRET), days * 86400);
+}
+const revokeUser = (env, uid, exceptSid = '') => env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND id!=?').bind(uid, exceptSid).run();
+
+async function sessionPayload(request, env) {
   const m = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)session=([^;]+)/);
   if (!m) return null;
   const p = await verifyToken(m[1], env.SESSION_SECRET);
-  if (!p) return null;
-  if (p.role === 'admin') return { role: 'admin', nom: 'Bureau', uid: null };
-  const u = await env.DB.prepare('SELECT id, nom FROM users WHERE id=?').bind(p.uid).first();
-  if (!u) return null;
-  return { role: 'membre', nom: u.nom, uid: u.id };
+  return p && p.sid ? p : null;
 }
 
-const actor = (s) => (s.role === 'admin' ? 'Bureau' : s.nom);
+async function getSession(request, env) {
+  const p = await sessionPayload(request, env);
+  if (!p) return null;
+  const row = await env.DB.prepare('SELECT * FROM sessions WHERE id=? AND expires_at>?').bind(p.sid, Math.floor(Date.now() / 1000)).first();
+  if (!row) return null;
+  if (row.role === 'admin') {
+    // Changer ADMIN_PASSWORD déconnecte immédiatement tous les appareils du bureau
+    if (row.fp !== (await adminFp(env))) return null;
+    return { role: 'admin', nom: row.nom, uid: null, sid: row.id };
+  }
+  const u = await env.DB.prepare('SELECT id, nom, actif FROM users WHERE id=?').bind(row.user_id).first();
+  if (!u || !u.actif) return null;
+  return { role: 'membre', nom: u.nom, uid: u.id, sid: row.id };
+}
+
+const actor = (s) => (s.role === 'admin' ? `Bureau · ${s.nom}` : s.nom);
 
 async function logAction(env, project, s, action, detail) {
   await env.DB.prepare(
@@ -332,7 +364,7 @@ async function loadProject(env, id, s) {
 }
 
 function deleteProjectStatements(env, id) {
-  return ['activites', 'finances', 'documents', 'equipe', 'journal', 'commentaires', 'demandes_suppression']
+  return ['activites', 'finances', 'documents', 'equipe', 'journal', 'commentaires', 'demandes_suppression', 'lectures']
     .map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE project_id=?`).bind(id))
     .concat([env.DB.prepare('DELETE FROM projects WHERE id=?').bind(id)]);
 }
@@ -355,11 +387,16 @@ async function deleteProjectFiles(env, id) {
 // Enregistre un fichier dans R2 (après contrôle de taille et de type)
 async function storeFile(env, projectId, file) {
   if (!file || typeof file === 'string' || !file.name) return { error: 'Aucun fichier reçu.', status: 400 };
-  if (file.size > MAX_FILE) return { error: 'Fichier trop volumineux (maximum 15 Mo).', status: 413 };
+  const max = env.FILES.max || MAX_FILE;
+  if (file.size > max) return { error: `Fichier trop volumineux (maximum ${Math.round(max / 1048576)} Mo).`, status: 413 };
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   if (!MIME[ext]) return { error: 'Type de fichier non autorisé (PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP).', status: 400 };
   const key = `p${projectId}/${crypto.randomUUID()}.${ext}`;
-  await env.FILES.put(key, await file.arrayBuffer());
+  try {
+    await env.FILES.put(key, await file.arrayBuffer());
+  } catch {
+    return { error: 'Le stockage de fichiers est momentanément indisponible. Réessayez plus tard ou ajoutez un lien.', status: 503 };
+  }
   return { r2_key: key, nom_fichier: file.name.slice(0, 200), taille: file.size, mime: MIME[ext] };
 }
 
@@ -429,18 +466,121 @@ function resetEmail(lang, nom, link) {
   return { subject, text, html };
 }
 
-const LIST_SQL = `
-SELECT p.*, u.nom AS proprietaire,
- (SELECT COALESCE(SUM(montant),0) FROM finances f WHERE f.project_id=p.id AND f.type='depense') AS depenses,
- (SELECT COALESCE(SUM(montant),0) FROM finances f WHERE f.project_id=p.id AND f.type='recette') AS recettes,
+/* ---------- Pièces et journal des opérations financières ---------- */
+const FIN_FIELDS = ['type', 'libelle', 'categorie', 'montant', 'date', 'justificatif', 'justificatif_url', 'r2_key', 'nom_fichier'];
+const finSnap = (f) => JSON.stringify(Object.fromEntries(FIN_FIELDS.map((k) => [k, f[k] ?? null])));
+const FIN_LABEL = { type: 'Type', libelle: 'Libellé', categorie: 'Catégorie', montant: 'Montant', date: 'Date', justificatif: 'Référence', justificatif_url: 'Lien', nom_fichier: 'Pièce' };
+const FIN_KEYS = ['type', 'libelle', 'categorie', 'montant', 'date', 'justificatif', 'justificatif_url', 'nom_fichier'];
+const finChanges = (av, ap) => FIN_KEYS.filter((k) => (av[k] ?? null) !== (ap[k] ?? null)).map((k) => ({ k, label: FIN_LABEL[k], av: av[k] ?? null, ap: ap[k] ?? null }));
+const finDiff = (av, ap) => finChanges(av, ap).map((c) => `${c.label} : ${c.av ?? '—'} → ${c.ap ?? '—'}`).join(' ; ');
+const finAudit = (env, projectId, financeId, s, action, avant, apres) =>
+  env.DB.prepare('INSERT INTO finances_audit (finance_id, project_id, acteur, action, avant, apres, created_at) VALUES (?,?,?,?,?,?,?)').bind(
+    financeId, projectId, actor(s), action, avant ? finSnap(avant) : null, apres ? finSnap(apres) : null, now()
+  ).run();
+
+async function serveFile(env, key, nom) {
+  let obj;
+  try {
+    obj = await env.FILES.get(key);
+  } catch {
+    return fail(503, 'Le stockage de fichiers est momentanément indisponible. Réessayez plus tard.');
+  }
+  if (!obj) return fail(404, 'Fichier introuvable.');
+  const ext = (key.split('.').pop() || '').toLowerCase();
+  const inline = INLINE_EXT.has(ext);
+  const fname = encodeURIComponent(nom || 'fichier.' + ext);
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${fname}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+      'Cache-Control': 'private, max-age=0',
+    },
+  });
+}
+
+const listSql = (role) => {
+  const me = role === 'admin' ? 'bureau' : 'membre';
+  const other = role === 'admin' ? 'membre' : 'bureau';
+  return `
+SELECT p.*, u.nom AS proprietaire, u.actif AS proprietaire_actif,
+ (SELECT COALESCE(SUM(montant),0) FROM finances f WHERE f.project_id=p.id AND f.supprime_at IS NULL AND f.type='depense') AS depenses,
+ (SELECT COALESCE(SUM(montant),0) FROM finances f WHERE f.project_id=p.id AND f.supprime_at IS NULL AND f.type='recette') AS recettes,
  (SELECT COUNT(*) FROM activites a WHERE a.project_id=p.id) AS nb_activites,
  (SELECT COUNT(*) FROM documents d WHERE d.project_id=p.id) AS nb_documents,
+ (SELECT COUNT(*) FROM commentaires c WHERE c.project_id=p.id AND c.role='${other}' AND c.id > COALESCE((SELECT last_id FROM lectures l WHERE l.project_id=p.id AND l.role='${me}'),0)) AS non_lus,
  (SELECT statut FROM demandes_suppression q WHERE q.project_id=p.id ORDER BY q.id DESC LIMIT 1) AS demande_statut
 FROM projects p JOIN users u ON u.id=p.user_id`;
+};
 
 /* ---------- Gestionnaire principal ---------- */
+/* ---------- Stockage de fichiers alternatif gratuit : Supabase Storage ---------- */
+// Si aucun bucket R2 (FILES) n'est lié mais que SUPABASE_URL et SUPABASE_KEY sont définis,
+// les fichiers vont dans un bucket privé Supabase ; le Worker reste seul à y accéder.
+function supabaseStore(env) {
+  const base = String(env.SUPABASE_URL).replace(/\/+$/, '') + '/storage/v1';
+  const bucket = env.SUPABASE_BUCKET || 'fichiers';
+  const key = String(env.SUPABASE_KEY);
+  const auth = { apikey: key };
+  if (key.startsWith('eyJ')) auth.Authorization = 'Bearer ' + key; // ancienne clé « service_role » (JWT)
+  return {
+    async put(path, data) {
+      const r = await fetch(`${base}/object/${bucket}/${path}`, { method: 'POST', headers: { ...auth, 'x-upsert': 'true', 'Content-Type': 'application/octet-stream' }, body: data });
+      if (!r.ok) throw new Error('supabase put ' + r.status);
+    },
+    async get(path) {
+      const r = await fetch(`${base}/object/authenticated/${bucket}/${path}`, { headers: auth });
+      if (r.status === 404 || r.status === 400) return null;
+      if (!r.ok) throw new Error('supabase get ' + r.status);
+      return { body: r.body };
+    },
+    async delete(path) {
+      await fetch(`${base}/object/${bucket}/${path}`, { method: 'DELETE', headers: auth });
+    },
+  };
+}
+
+/* ---------- Stockage de fichiers par défaut : dans la base D1 (gratuit, sans carte bancaire) ---------- */
+// Utilisé quand ni R2 ni Supabase ne sont configurés. Les fichiers sont découpés en morceaux de ~700 Ko
+// (limite d'une ligne D1 : 2 Mo), avec empreinte SHA-256 conservée. Taille maximale : 3 Mo par fichier.
+const D1_MAX_FILE = 3 * 1024 * 1024;
+const CHUNK = 700000; // multiple de 4 (base64)
+function d1Store(env) {
+  const toB64 = (buf) => {
+    const u = new Uint8Array(buf);
+    let out = '';
+    for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(out);
+  };
+  return {
+    max: D1_MAX_FILE,
+    async put(key, data) {
+      const b64 = toB64(data);
+      const hash = await sha256hex(String(b64));
+      const st = [env.DB.prepare('DELETE FROM fichiers_data WHERE cle=?').bind(key), env.DB.prepare('DELETE FROM fichiers_meta WHERE cle=?').bind(key)];
+      st.push(env.DB.prepare('INSERT INTO fichiers_meta (cle, taille, sha256, created_at) VALUES (?,?,?,?)').bind(key, data.byteLength, hash, now()));
+      for (let i = 0, n = 0; i < b64.length; i += CHUNK, n++) st.push(env.DB.prepare('INSERT INTO fichiers_data (cle, n, data) VALUES (?,?,?)').bind(key, n, b64.slice(i, i + CHUNK)));
+      await env.DB.batch(st);
+    },
+    async get(key) {
+      const { results } = await env.DB.prepare('SELECT data FROM fichiers_data WHERE cle=? ORDER BY n').bind(key).all();
+      if (!results.length) return null;
+      const bin = atob(results.map((r) => r.data).join(''));
+      const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      return { body: u };
+    },
+    async delete(key) {
+      await env.DB.batch([env.DB.prepare('DELETE FROM fichiers_data WHERE cle=?').bind(key), env.DB.prepare('DELETE FROM fichiers_meta WHERE cle=?').bind(key)]);
+    },
+  };
+}
+
 export async function onRequest(context) {
-  const { request, env } = context;
+  let { request, env } = context;
+  if (!env.FILES && env.SUPABASE_URL && env.SUPABASE_KEY) env = { ...env, FILES: supabaseStore(env) };
+  if (!env.FILES && env.DB) env = { ...env, FILES: d1Store(env) };
   try {
     if (!env.DB) return fail(500, 'Base de données non liée (liaison « DB » manquante). Consultez le guide de déploiement.');
     if (!env.SESSION_SECRET || !env.ADMIN_PASSWORD || !env.ACCESS_CODE) {
@@ -460,13 +600,10 @@ export async function onRequest(context) {
 
     /* ----- Authentification (sans session) ----- */
     if (route === 'register' && method === 'POST') {
-      if (await tooMany(env.DB, ip)) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
+      if (!(await rate(env.DB, 'reg:' + ip, 15))) return fail(429, TOO_MANY);
       const b = await readJson(request);
       if (!b) return fail(400, 'Requête invalide.');
-      if (!(await safeEqualStr(String(b.code || '').trim(), env.ACCESS_CODE))) {
-        await recordFail(env.DB, ip);
-        return fail(403, 'Code d’accès de l’association incorrect.');
-      }
+      if (!(await safeEqualStr(String(b.code || '').trim(), env.ACCESS_CODE))) return fail(403, 'Code d’accès de l’association incorrect.');
       const nom = String(b.nom || '').trim();
       const email = String(b.email || '').trim().toLowerCase();
       const password = String(b.password || '');
@@ -475,49 +612,49 @@ export async function onRequest(context) {
       if (password.length < 8 || password.length > 200) return fail(400, 'Le mot de passe doit contenir au moins 8 caractères.');
       const exists = await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first();
       if (exists) return fail(409, 'Un compte existe déjà avec cet e-mail. Connectez-vous.');
-      const { hash, salt } = await hashPassword(password);
-      const r = await env.DB.prepare('INSERT INTO users (nom, email, hash, salt, created_at) VALUES (?,?,?,?,?)')
-        .bind(nom, email, hash, salt, now())
+      const { hash, salt, iter } = await hashPassword(password, undefined, iterFor(env));
+      const r = await env.DB.prepare('INSERT INTO users (nom, email, hash, salt, iter, created_at) VALUES (?,?,?,?,?,?)')
+        .bind(nom, email, hash, salt, iter, now())
         .run();
-      const uid = r.meta.last_row_id;
-      const exp = Math.floor(Date.now() / 1000) + 30 * 86400;
-      const token = await signToken({ role: 'membre', uid, exp }, env.SESSION_SECRET);
+      const cookie = await createSession(env, { uid: r.meta.last_row_id, role: 'membre', nom });
       await logAction(env, null, { role: 'membre', nom }, 'Nouveau compte', nom);
-      return json({ ok: true, role: 'membre', nom }, 200, { 'Set-Cookie': sessionCookie(token, 30 * 86400) });
+      return json({ ok: true, role: 'membre', nom }, 200, { 'Set-Cookie': cookie });
     }
 
     if (route === 'login' && method === 'POST') {
-      if (await tooMany(env.DB, ip)) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
       const b = await readJson(request);
       if (!b) return fail(400, 'Requête invalide.');
-      const email = String(b.email || '').trim().toLowerCase();
+      const email = String(b.email || '').trim().toLowerCase().slice(0, 200);
       const password = String(b.password || '');
+      // Une limite par compte ET par adresse (pas de blocage de tout un réseau Wi-Fi par une seule personne), plus un plafond large par adresse.
+      const k1 = `login:${ip}:${email}`;
+      if (!(await rate(env.DB, k1, 8)) || !(await rate(env.DB, 'loginip:' + ip, 60))) return fail(429, TOO_MANY);
       const user = await env.DB.prepare('SELECT * FROM users WHERE email=?').bind(email).first();
-      const calc = await hashPassword(password.slice(0, 200), user ? user.salt : undefined);
+      const calc = await hashPassword(password.slice(0, 200), user ? user.salt : undefined, user ? user.iter || 100000 : iterFor(env));
       const ok = user && safeEqualBytes(enc.encode(calc.hash), enc.encode(user.hash));
-      if (!ok) {
-        await recordFail(env.DB, ip);
-        return fail(401, 'E-mail ou mot de passe incorrect.');
-      }
-      const exp = Math.floor(Date.now() / 1000) + 30 * 86400;
-      const token = await signToken({ role: 'membre', uid: user.id, exp }, env.SESSION_SECRET);
-      return json({ ok: true, role: 'membre', nom: user.nom }, 200, { 'Set-Cookie': sessionCookie(token, 30 * 86400) });
+      if (!ok) return fail(401, 'E-mail ou mot de passe incorrect.');
+      if (!user.actif) return fail(403, 'Ce compte est désactivé. Contactez le bureau.');
+      await clearRate(env.DB, k1);
+      const cookie = await createSession(env, { uid: user.id, role: 'membre', nom: user.nom });
+      return json({ ok: true, role: 'membre', nom: user.nom }, 200, { 'Set-Cookie': cookie });
     }
 
     if (route === 'admin-login' && method === 'POST') {
-      if (await tooMany(env.DB, ip)) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
+      const k = 'admin:' + ip;
+      if (!(await rate(env.DB, k, 10))) return fail(429, TOO_MANY);
       const b = await readJson(request);
       if (!b) return fail(400, 'Requête invalide.');
-      if (!(await safeEqualStr(String(b.password || ''), env.ADMIN_PASSWORD))) {
-        await recordFail(env.DB, ip);
-        return fail(401, 'Mot de passe du bureau incorrect.');
-      }
-      const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
-      const token = await signToken({ role: 'admin', exp }, env.SESSION_SECRET);
-      return json({ ok: true, role: 'admin', nom: 'Bureau' }, 200, { 'Set-Cookie': sessionCookie(token, 7 * 86400) });
+      if (!(await safeEqualStr(String(b.password || ''), env.ADMIN_PASSWORD))) return fail(401, 'Mot de passe du bureau incorrect.');
+      const nom = String(b.nom || '').trim();
+      if (nom.length < 2 || nom.length > 60) return fail(400, 'Indiquez votre nom (membre du bureau).');
+      await clearRate(env.DB, k);
+      const cookie = await createSession(env, { role: 'admin', nom });
+      return json({ ok: true, role: 'admin', nom }, 200, { 'Set-Cookie': cookie });
     }
 
     if (route === 'logout' && method === 'POST') {
+      const p = await sessionPayload(request, env);
+      if (p) await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(p.sid).run();
       return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
     }
 
@@ -527,15 +664,12 @@ export async function onRequest(context) {
 
     if (route === 'forgot-password' && method === 'POST') {
       if (!mailReady(env)) return fail(503, 'L’envoi d’e-mails n’est pas configuré. Contactez le bureau pour réinitialiser votre mot de passe.');
-      const key = 'reset:' + ip;
-      const c = await env.DB.prepare('SELECT COUNT(*) AS c FROM tentatives WHERE ip=? AND ts>?').bind(key, Date.now() - 15 * 60 * 1000).first();
-      if ((c?.c || 0) >= 5) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
+      if (!(await rate(env.DB, 'reset:' + ip, 5))) return fail(429, TOO_MANY);
       const b = await readJson(request);
       if (!b) return fail(400, 'Requête invalide.');
       const email = String(b.email || '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return fail(400, 'Adresse e-mail invalide.');
-      await recordFail(env.DB, key);
-      const user = await env.DB.prepare('SELECT id, nom, email FROM users WHERE email=?').bind(email).first();
+      const user = await env.DB.prepare('SELECT id, nom, email FROM users WHERE email=? AND actif=1').bind(email).first();
       if (user) {
         await env.DB.prepare('DELETE FROM reset_tokens WHERE expires_at<?').bind(Date.now() - 24 * 3600 * 1000).run();
         const recent = await env.DB.prepare('SELECT COUNT(*) AS c FROM reset_tokens WHERE user_id=? AND created_at>?')
@@ -559,22 +693,22 @@ export async function onRequest(context) {
     }
 
     if (route === 'reset-password' && method === 'POST') {
-      if (await tooMany(env.DB, ip)) return fail(429, 'Trop de tentatives. Réessayez dans quelques minutes.');
+      if (!(await rate(env.DB, 'rst:' + ip, 15))) return fail(429, TOO_MANY);
       const b = await readJson(request);
       if (!b) return fail(400, 'Requête invalide.');
       const token = String(b.token || '').slice(0, 200);
       const pw = String(b.password || '');
       if (pw.length < 8 || pw.length > 200) return fail(400, 'Le mot de passe doit contenir au moins 8 caractères.');
       const row = token ? await env.DB.prepare('SELECT * FROM reset_tokens WHERE token_hash=?').bind(await sha256hex(token)).first() : null;
-      const user = row && !row.used && row.expires_at > Date.now() ? await env.DB.prepare('SELECT id, nom FROM users WHERE id=?').bind(row.user_id).first() : null;
+      const user = row && !row.used && row.expires_at > Date.now() ? await env.DB.prepare('SELECT id, nom FROM users WHERE id=? AND actif=1').bind(row.user_id).first() : null;
       if (!user) {
-        await recordFail(env.DB, ip);
         return fail(400, 'Ce lien est invalide ou a expiré. Refaites une demande de réinitialisation.');
       }
-      const h = await hashPassword(pw);
+      const h = await hashPassword(pw, undefined, iterFor(env));
       await env.DB.batch([
-        env.DB.prepare('UPDATE users SET hash=?, salt=? WHERE id=?').bind(h.hash, h.salt, user.id),
+        env.DB.prepare('UPDATE users SET hash=?, salt=?, iter=? WHERE id=?').bind(h.hash, h.salt, h.iter, user.id),
         env.DB.prepare('UPDATE reset_tokens SET used=1 WHERE user_id=?').bind(user.id),
+        env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(user.id),
       ]);
       await logAction(env, null, { role: 'membre', nom: user.nom }, 'Mot de passe réinitialisé par e-mail', user.nom);
       return json({ ok: true });
@@ -589,6 +723,7 @@ export async function onRequest(context) {
         role: s.role,
         nom: s.nom,
         fichiers: !!env.FILES,
+        max_mb: Math.round((env.FILES?.max || MAX_FILE) / 1048576),
         listes: { categories: CATEGORIES, statutsProjet: STATUTS_PROJET, statutsActivite: STATUTS_ACTIVITE, typesDoc: TYPES_DOC },
       });
     }
@@ -598,37 +733,35 @@ export async function onRequest(context) {
       const b = await readJson(request);
       if (!b) return fail(400, 'Requête invalide.');
       const user = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(s.uid).first();
-      const calc = await hashPassword(String(b.ancien || '').slice(0, 200), user.salt);
+      if (!(await rate(env.DB, 'pw:' + s.uid, 8))) return fail(429, TOO_MANY);
+      const calc = await hashPassword(String(b.ancien || '').slice(0, 200), user.salt, user.iter || 100000);
       if (!safeEqualBytes(enc.encode(calc.hash), enc.encode(user.hash))) return fail(403, 'Ancien mot de passe incorrect.');
       const nouveau = String(b.nouveau || '');
       if (nouveau.length < 8 || nouveau.length > 200) return fail(400, 'Le nouveau mot de passe doit contenir au moins 8 caractères.');
-      const h = await hashPassword(nouveau);
-      await env.DB.prepare('UPDATE users SET hash=?, salt=? WHERE id=?').bind(h.hash, h.salt, s.uid).run();
+      const h = await hashPassword(nouveau, undefined, iterFor(env));
+      await env.DB.prepare('UPDATE users SET hash=?, salt=?, iter=? WHERE id=?').bind(h.hash, h.salt, h.iter, s.uid).run();
+      await clearRate(env.DB, 'pw:' + s.uid);
+      await revokeUser(env, s.uid, s.sid); // les autres appareils sont déconnectés
       return json({ ok: true });
     }
 
     /* ----- Fichiers ----- */
-    if (route === 'files' && method === 'GET' && (parts.length === 2 || (parts.length === 3 && parts[1] === 'finance'))) {
+    if (route === 'files' && method === 'GET' && (parts.length === 2 || (parts.length === 3 && ['finance', 'ancienne'].includes(parts[1])))) {
       if (!env.FILES) return fail(501, 'Stockage de fichiers non activé.');
+      const id = parseInt(parts[parts.length - 1], 10);
+      if (parts[1] === 'ancienne') {
+        // ancienne pièce justificative conservée dans le journal des opérations
+        const au = await env.DB.prepare('SELECT * FROM finances_audit WHERE id=?').bind(id).first();
+        if (!au || !(await loadProject(env, au.project_id, s))) return fail(404, 'Fichier introuvable.');
+        const av = au.avant ? JSON.parse(au.avant) : null;
+        if (!av || !av.r2_key) return fail(404, 'Fichier introuvable.');
+        return serveFile(env, av.r2_key, av.nom_fichier);
+      }
       const table = parts.length === 3 ? 'finances' : 'documents';
-      const doc = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(parseInt(parts[parts.length - 1], 10)).first();
+      const doc = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
       if (!doc || !doc.r2_key) return fail(404, 'Fichier introuvable.');
-      const project = await loadProject(env, doc.project_id, s);
-      if (!project) return fail(404, 'Fichier introuvable.');
-      const obj = await env.FILES.get(doc.r2_key);
-      if (!obj) return fail(404, 'Fichier introuvable.');
-      const ext = (doc.r2_key.split('.').pop() || '').toLowerCase();
-      const inline = INLINE_EXT.has(ext);
-      const fname = encodeURIComponent(doc.nom_fichier || 'fichier.' + ext);
-      return new Response(obj.body, {
-        headers: {
-          'Content-Type': MIME[ext] || 'application/octet-stream',
-          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${fname}`,
-          'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "sandbox; default-src 'none'",
-          'Cache-Control': 'private, max-age=0',
-        },
-      });
+      if (!(await loadProject(env, doc.project_id, s))) return fail(404, 'Fichier introuvable.');
+      return serveFile(env, doc.r2_key, doc.nom_fichier);
     }
 
     /* ----- Administration (bureau) ----- */
@@ -642,7 +775,7 @@ export async function onRequest(context) {
       if (s.role !== 'admin') return fail(403, 'Accès réservé au bureau.');
       if (parts.length === 1 && method === 'GET') {
         const { results } = await env.DB.prepare(
-          'SELECT u.id, u.nom, u.email, u.created_at, (SELECT COUNT(*) FROM projects p WHERE p.user_id=u.id) AS nb_projets FROM users u ORDER BY u.id DESC'
+          'SELECT u.id, u.nom, u.email, u.actif, u.created_at, (SELECT COUNT(*) FROM projects p WHERE p.user_id=u.id) AS nb_projets FROM users u ORDER BY u.id DESC'
         ).all();
         return json({ users: results });
       }
@@ -654,19 +787,19 @@ export async function onRequest(context) {
         const b = await readJson(request);
         const pw = String(b?.password || '');
         if (pw.length < 8 || pw.length > 200) return fail(400, 'Le mot de passe doit contenir au moins 8 caractères.');
-        const h = await hashPassword(pw);
-        await env.DB.prepare('UPDATE users SET hash=?, salt=? WHERE id=?').bind(h.hash, h.salt, uid).run();
+        const h = await hashPassword(pw, undefined, iterFor(env));
+        await env.DB.prepare('UPDATE users SET hash=?, salt=?, iter=? WHERE id=?').bind(h.hash, h.salt, h.iter, uid).run();
+        await revokeUser(env, uid);
         await logAction(env, null, s, 'Mot de passe réinitialisé', user.nom);
         return json({ ok: true });
       }
-      if (parts.length === 2 && method === 'DELETE') {
-        const { results } = await env.DB.prepare('SELECT id FROM projects WHERE user_id=?').bind(uid).all();
-        for (const p of results) {
-          await deleteProjectFiles(env, p.id);
-          await env.DB.batch(deleteProjectStatements(env, p.id));
-        }
-        await env.DB.prepare('DELETE FROM users WHERE id=?').bind(uid).run();
-        await logAction(env, null, s, 'Compte supprimé', `${user.nom} (${results.length} projet(s))`);
+      // Désactivation / réactivation (les projets et les données sont conservés)
+      if (parts.length === 3 && parts[2] === 'actif' && method === 'POST') {
+        const b = await readJson(request);
+        const actif = b?.actif ? 1 : 0;
+        await env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(actif, uid).run();
+        if (!actif) await revokeUser(env, uid);
+        await logAction(env, null, s, actif ? 'Compte réactivé' : 'Compte désactivé', user.nom);
         return json({ ok: true });
       }
       return fail(404, 'Introuvable.');
@@ -676,7 +809,7 @@ export async function onRequest(context) {
     if (route === 'projects') {
       // Liste
       if (parts.length === 1 && method === 'GET') {
-        const q = s.role === 'admin' ? `${LIST_SQL} ORDER BY p.updated_at DESC` : `${LIST_SQL} WHERE p.user_id=? ORDER BY p.updated_at DESC`;
+        const q = s.role === 'admin' ? `${listSql('admin')} ORDER BY p.updated_at DESC` : `${listSql('membre')} WHERE p.user_id=? ORDER BY p.updated_at DESC`;
         const st = env.DB.prepare(q);
         const { results } = await (s.role === 'admin' ? st : st.bind(s.uid)).all();
         return json({ projects: results });
@@ -709,14 +842,18 @@ export async function onRequest(context) {
       // Détail
       if (parts.length === 2 && method === 'GET') {
         const q = (t, order) => env.DB.prepare(`SELECT * FROM ${t} WHERE project_id=? ORDER BY ${order}`).bind(project.id);
-        const [a, f, d, e, j, c, x] = await env.DB.batch([
+        const [a, f, d, e, j, c, x, au, nl] = await env.DB.batch([
           q('activites', 'COALESCE(date_debut, created_at) DESC, id DESC'),
-          q('finances', 'COALESCE(date, created_at) DESC, id DESC'),
+          env.DB.prepare('SELECT * FROM finances WHERE project_id=? AND supprime_at IS NULL ORDER BY COALESCE(date, created_at) DESC, id DESC').bind(project.id),
           q('documents', 'id DESC'),
           q('equipe', 'id ASC'),
           q('journal', 'id DESC'),
           q('commentaires', 'id ASC'),
           q('demandes_suppression', 'id DESC LIMIT 1'),
+          env.DB.prepare('SELECT * FROM finances_audit WHERE project_id=? ORDER BY id DESC LIMIT 200').bind(project.id),
+          env.DB.prepare(
+            `SELECT COUNT(*) AS n FROM commentaires WHERE project_id=? AND role=? AND id > COALESCE((SELECT last_id FROM lectures WHERE project_id=? AND role=?),0)`
+          ).bind(project.id, s.role === 'admin' ? 'membre' : 'bureau', project.id, s.role === 'admin' ? 'bureau' : 'membre'),
         ]);
         const documents = d.results.map(({ r2_key, ...rest }) => ({ ...rest, fichier: !!r2_key }));
         const finances = f.results.map(({ r2_key, ...rest }) => ({ ...rest, fichier: !!r2_key }));
@@ -729,7 +866,21 @@ export async function onRequest(context) {
           equipe: e.results,
           journal: j.results,
           commentaires: c.results,
+          non_lus: nl.results[0]?.n || 0,
+          finances_audit: au.results.map(({ avant, apres, ...r }) => {
+            const av = avant ? JSON.parse(avant) : null;
+            const ap = apres ? JSON.parse(apres) : null;
+            return { ...r, avant: av && { ...av, r2_key: undefined, fichier: !!av.r2_key }, apres: ap && { ...ap, r2_key: undefined, fichier: !!ap.r2_key }, changes: av && ap ? finChanges(av, ap) : [], ancienne_piece: !!(av && av.r2_key && (!ap || ap.r2_key !== av.r2_key)) };
+          }),
         });
+      }
+
+      // Marquer les remarques comme lues (pour le côté qui consulte)
+      if (parts[2] === 'lu' && parts.length === 3 && method === 'POST') {
+        await env.DB.prepare(
+          'INSERT INTO lectures (project_id, role, last_id) VALUES (?,?,(SELECT COALESCE(MAX(id),0) FROM commentaires WHERE project_id=?)) ON CONFLICT(project_id, role) DO UPDATE SET last_id=excluded.last_id'
+        ).bind(project.id, s.role === 'admin' ? 'bureau' : 'membre', project.id).run();
+        return json({ ok: true });
       }
 
       // Modification
@@ -872,11 +1023,12 @@ export async function onRequest(context) {
             data.role = s.role === 'admin' ? 'bureau' : 'membre';
           }
           const keys = Object.keys(data);
-          await env.DB.prepare(
+          const ins = await env.DB.prepare(
             `INSERT INTO ${sec.table} (project_id, ${keys.join(',')}, created_at) VALUES (?, ${keys.map(() => '?').join(',')}, ?)`
           )
             .bind(project.id, ...keys.map((k) => data[k]), now())
             .run();
+          if (secName === 'finances') await finAudit(env, project.id, ins.meta.last_row_id, s, 'Créée', null, data);
           if (secName === 'journal' && data.progression !== null && data.progression !== undefined) {
             await env.DB.prepare('UPDATE projects SET progression=? WHERE id=?').bind(data.progression, project.id).run();
           }
@@ -890,7 +1042,7 @@ export async function onRequest(context) {
         if (parts.length === 4) {
           const itemId = parseInt(parts[3], 10);
           if (!Number.isInteger(itemId)) return fail(404, 'Introuvable.');
-          const item = await env.DB.prepare(`SELECT * FROM ${sec.table} WHERE id=? AND project_id=?`).bind(itemId, project.id).first();
+          const item = await env.DB.prepare(`SELECT * FROM ${sec.table} WHERE id=? AND project_id=?${secName === 'finances' ? ' AND supprime_at IS NULL' : ''}`).bind(itemId, project.id).first();
           if (!item) return fail(404, 'Élément introuvable.');
 
           if (method === 'PUT') {
@@ -902,7 +1054,7 @@ export async function onRequest(context) {
             const de = checkDates({ ...item, ...v.data });
             if (de) return fail(400, de);
             const data = { ...v.data };
-            let oldKey = null;
+            let oldKey = null; // (les anciennes pièces financières ne sont jamais effacées)
             if (secName === 'documents') {
               const m = { ...item, ...data };
               if (!m.r2_key && !m.url) return fail(400, 'Ajoutez un fichier ou un lien.');
@@ -913,7 +1065,6 @@ export async function onRequest(context) {
                 const st = await storeFile(env, project.id, rb.file);
                 if (st.error) return fail(st.status, st.error);
                 Object.assign(data, st);
-                oldKey = item.r2_key;
               }
               const m = { ...item, ...data };
               if (!m.r2_key && !m.justificatif_url) return fail(400, 'La pièce justificative (chèque, facture, reçu…) est obligatoire.');
@@ -925,7 +1076,14 @@ export async function onRequest(context) {
               .run();
             await removeFile(env, oldKey);
             await touch(env, project.id);
-            await logAction(env, project, s, `${sec.nom} modifié(e)`, v.data.titre || v.data.libelle || v.data.nom || item.titre || item.libelle || item.nom);
+            let detail = v.data.titre || v.data.libelle || v.data.nom || item.titre || item.libelle || item.nom;
+            if (secName === 'finances') {
+              const apres = { ...item, ...data };
+              const diff = finDiff(item, apres) + (data.r2_key && data.r2_key !== item.r2_key ? ' ; Pièce remplacée (l’ancienne est conservée)' : '');
+              await finAudit(env, project.id, itemId, s, 'Modifiée', item, apres);
+              detail = `${item.libelle} — ${diff || 'aucun changement de valeur'}`;
+            }
+            await logAction(env, project, s, `${sec.nom} modifié(e)`, detail);
             return json({ ok: true });
           }
 
@@ -933,7 +1091,15 @@ export async function onRequest(context) {
             if (secName === 'commentaires' && s.role !== 'admin' && item.role !== 'membre') {
               return fail(403, 'Seul le bureau peut supprimer ce commentaire.');
             }
-            if ((secName === 'documents' || secName === 'finances') && item.r2_key) await removeFile(env, item.r2_key);
+            if (secName === 'finances') {
+              // Jamais de suppression définitive : l'opération est retirée des totaux mais reste dans le journal, avec sa pièce.
+              await env.DB.prepare('UPDATE finances SET supprime_at=?, supprime_par=? WHERE id=?').bind(now(), actor(s), itemId).run();
+              await finAudit(env, project.id, itemId, s, 'Supprimée', item, null);
+              await touch(env, project.id);
+              await logAction(env, project, s, `${sec.nom} supprimé(e)`, `${item.libelle} (${item.type === 'depense' ? '−' : '+'}${item.montant} DH)`);
+              return json({ ok: true });
+            }
+            if (secName === 'documents' && item.r2_key) await removeFile(env, item.r2_key);
             await env.DB.prepare(`DELETE FROM ${sec.table} WHERE id=?`).bind(itemId).run();
             if (secName !== 'commentaires') await touch(env, project.id);
             await logAction(env, project, s, `${sec.nom} supprimé(e)`, item.titre || item.libelle || item.nom || item.texte);

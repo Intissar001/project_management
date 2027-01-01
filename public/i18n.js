@@ -10,6 +10,25 @@
 
   /* ---------- Textes de l'interface ---------- */
   var AR = {
+    'Votre nom': 'اسمك',
+    'Il apparaîtra dans l’historique (décisions, remarques).': 'سيظهر في السجل (القرارات والملاحظات).',
+    'Désactivé': 'معطّل',
+    'Désactiver': 'تعطيل',
+    'Réactiver': 'إعادة التفعيل',
+    'Désactiver le compte de {nom} ? Cette personne ne pourra plus se connecter, mais ses projets et ses données sont conservés.': 'هل تريد تعطيل حساب {nom}؟ لن يتمكن من تسجيل الدخول، لكن مشاريعه وبياناته تبقى محفوظة.',
+    'Compte réactivé.': 'تمت إعادة تفعيل الحساب.',
+    'Compte désactivé.': 'تم تعطيل الحساب.',
+    'Nouveaux messages des responsables : {n}': 'رسائل جديدة من المسؤولين: {n}',
+    'Ancienne pièce': 'الوثيقة السابقة',
+    'Historique des opérations financières ({n})': 'سجل العمليات المالية ({n})',
+    'Chaque ajout, modification ou suppression est conservé avec les anciennes valeurs. Une opération supprimée est retirée des totaux mais reste visible ici.': 'يتم الاحتفاظ بكل إضافة أو تعديل أو حذف مع القيم السابقة. العملية المحذوفة تُستبعد من المجاميع لكنها تبقى ظاهرة هنا.',
+    'Fermer sans enregistrer ? Ce que vous avez saisi sera perdu.': 'الإغلاق دون حفظ؟ سيتم فقدان ما أدخلته.',
+    'Créée': 'أُنشئت',
+    'Modifiée': 'عُدّلت',
+    'Supprimée': 'حُذفت',
+    'Pièce': 'الوثيقة',
+    'Ce compte est désactivé. Contactez le bureau.': 'هذا الحساب معطّل. اتصل بالمكتب.',
+    'Indiquez votre nom (membre du bureau).': 'أدخل اسمك (عضو المكتب).',
     'Bureau': 'المكتب',
     'DH': 'درهم',
     ' à ': ' في ',
@@ -187,7 +206,7 @@
     'Type de document': 'نوع الوثيقة',
     'Lien (Google Drive, OneDrive…)': 'رابط (Google Drive، OneDrive…)',
     'Le lien doit permettre à l’équipe et au bureau d’ouvrir le document.': 'يجب أن يتيح الرابط للفريق وللمكتب فتح الوثيقة.',
-    'Ou déposer un fichier (15 Mo max)': 'أو رفع ملف (15 ميغابايت كحد أقصى)',
+    'Ou déposer un fichier ({n} Mo max)': 'أو رفع ملف ({n} ميغابايت كحد أقصى)',
     'PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP.': 'PDF، صور، Word، Excel، PowerPoint، نص، CSV، ZIP.',
     'Modifier le document': 'تعديل الوثيقة',
     'Document enregistré.': 'تم حفظ الوثيقة.',
@@ -237,6 +256,8 @@
     'Requête refusée.': 'تم رفض الطلب.',
     'Route introuvable.': 'المسار غير موجود.',
     'Seul le bureau peut supprimer ce commentaire.': 'المكتب وحده يمكنه حذف هذا التعليق.',
+    'Le stockage de fichiers est momentanément indisponible. Réessayez plus tard ou ajoutez un lien.': 'تخزين الملفات غير متاح مؤقتًا. أعد المحاولة لاحقًا أو أضف رابطًا.',
+    'Le stockage de fichiers est momentanément indisponible. Réessayez plus tard.': 'تخزين الملفات غير متاح مؤقتًا. أعد المحاولة لاحقًا.',
     'Stockage de fichiers non activé.': 'تخزين الملفات غير مفعّل.',
     'Trop de tentatives. Réessayez dans quelques minutes.': 'محاولات كثيرة. أعد المحاولة بعد بضع دقائق.',
     'Type de fichier non autorisé (PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP).': 'نوع الملف غير مسموح به (PDF، صور، Word، Excel، PowerPoint، نص، CSV، ZIP).',
@@ -280,7 +301,7 @@
     'N° de chèque, de facture, de reçu…': 'رقم الشيك أو الفاتورة أو الوصل…',
     'Pièce justificative (chèque, facture, reçu…) *': 'وثيقة الإثبات (شيك، فاتورة، وصل…) *',
     'Un fichier est déjà joint. Choisissez-en un nouveau seulement pour le remplacer.': 'يوجد ملف مرفق بالفعل. اختر ملفًا جديدًا فقط إذا أردت استبداله.',
-    'Photo ou scan : PDF, image… (15 Mo max)': 'صورة أو نسخة ممسوحة: PDF، صورة… (15 ميغابايت كحد أقصى)',
+    'Photo ou scan : PDF, image… ({n} Mo max)': 'صورة أو نسخة ممسوحة: PDF، صورة… ({n} ميغابايت كحد أقصى)',
     'Lien vers la pièce justificative *': 'رابط وثيقة الإثبات *',
     'Le stockage de fichiers n’est pas activé : collez un lien (Google Drive…).': 'تخزين الملفات غير مفعّل: ألصق رابطًا (Google Drive…).',
     'Demander la suppression du projet': 'طلب حذف المشروع',
@@ -317,6 +338,8 @@
 
   /* ---------- Valeurs enregistrées en français dans la base (catégories, statuts, types, historique) ---------- */
   var VAL = {
+    'Compte désactivé': 'تم تعطيل حساب',
+    'Compte réactivé': 'تمت إعادة تفعيل حساب',
     'Éducation et soutien scolaire': 'التعليم والدعم المدرسي',
     'Protection de l’enfance': 'حماية الطفولة',
     'Santé et sensibilisation': 'الصحة والتحسيس',
@@ -382,6 +405,7 @@
 
   /* ---------- Pluriels arabes : [1, 2, 3 à 10, 11 et plus] ---------- */
   var PL = {
+    '{n} nouveau(x) message(s)': ['رسالة جديدة', 'رسالتان جديدتان', '{n} رسائل جديدة', '{n} رسالة جديدة'],
     'il y a {n} jours': ['منذ يوم', 'منذ يومين', 'منذ {n} أيام', 'منذ {n} يومًا'],
     'il y a {n} mois': ['منذ شهر', 'منذ شهرين', 'منذ {n} أشهر', 'منذ {n} شهرًا'],
     'Ce projet n’a pas été mis à jour depuis {n} jours.': [
@@ -408,13 +432,14 @@
   function lab(x) { return LABELS[x] || x; }
 
   var PATTERNS = [
+    [/^Fichier trop volumineux \(maximum (\d+) Mo\)\.$/, function (m) { return 'الملف كبير جدًا (الحد الأقصى ' + m[1] + ' ميغابايت).'; }],
     [/^Le champ « (.+) » est obligatoire\.$/, function (m) { return 'الحقل « ' + lab(m[1]) + ' » إجباري.'; }],
     [/^Valeur invalide pour « (.+) »\.$/, function (m) { return 'قيمة غير صالحة للحقل « ' + lab(m[1]) + ' ».'; }],
     [/^« (.+) » est trop long \(maximum (\d+) caractères\)\.$/, function (m) { return '« ' + lab(m[1]) + ' » طويل جدًا (الحد الأقصى ' + m[2] + ' حرفًا).'; }],
     [/^« (.+) » doit être un nombre entier valide\.$/, function (m) { return 'يجب أن يكون « ' + lab(m[1]) + ' » عددًا صحيحًا.'; }],
     [/^« (.+) » doit être un montant valide\.$/, function (m) { return 'يجب أن يكون « ' + lab(m[1]) + ' » مبلغًا صحيحًا.'; }],
     [/^« (.+) » doit être une date valide\.$/, function (m) { return 'يجب أن يكون « ' + lab(m[1]) + ' » تاريخًا صحيحًا.'; }],
-    [/^« (.+) » doit être un lien commençant par http:\/\/ ou https:\/\/\.$/, function (m) { return 'يجب أن يكون « ' + lab(m[1]) + ' » رابطًا يبدأ بـ http:// أو https://.'; }]
+    [/^« (.+) » doit être un lien valide commençant par https:\/\/\.$/, function (m) { return 'يجب أن يكون « ' + lab(m[1]) + ' » رابطًا صالحًا يبدأ بـ https://.'; }]
   ];
 
   /* ---------- API publique ---------- */
@@ -461,7 +486,12 @@
   // Détail de l'historique (ex. « Nom (2 projet(s)) »)
   window.tdet = function (s) {
     if (LANG !== 'ar') return s;
-    return String(s).replace(/\((\d+) projet\(s\)\)$/, '(المشاريع: $1)');
+    var D = { 'Type': 'النوع', 'Libellé': 'البيان', 'Catégorie': 'الفئة', 'Montant': 'المبلغ', 'Date': 'التاريخ', 'Référence': 'المرجع', 'Lien': 'الرابط', 'Pièce': 'الوثيقة' };
+    return String(s)
+      .replace(/\((\d+) projet\(s\)\)$/, '(المشاريع: $1)')
+      .replace(/(^| ; |— )(Type|Libellé|Catégorie|Montant|Date|Référence|Lien|Pièce) : /g, function (m, a, k) { return a + D[k] + ' : '; })
+      .replace('Pièce remplacée (l’ancienne est conservée)', 'تم استبدال الوثيقة (السابقة محفوظة)')
+      .replace('aucun changement de valeur', 'لا تغيير في القيم');
   };
 
   function applyDir() {

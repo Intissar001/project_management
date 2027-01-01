@@ -14,7 +14,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const U = (s) => `<bdi>${esc(s)}</bdi>`; // texte saisi par un utilisateur (isolé pour le sens de lecture)
 const LTR = (s) => `<bdi dir="ltr">${esc(s)}</bdi>`; // e-mail, téléphone
 const isAr = () => getLang() === 'ar';
-const who = (a) => (a === 'Bureau' ? t('Bureau') : a);
+const nlMsg = (n) => (isAr() ? tp('{n} nouveau(x) message(s)', n) : `${n} ${n > 1 ? 'nouveaux messages' : 'nouveau message'}`);
+const who = (a) => (a === 'Bureau' ? t('Bureau') : typeof a === 'string' && a.startsWith('Bureau · ') ? t('Bureau') + ' · ' + a.slice(9) : a);
 const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
 const money = (n) => nf.format(Number(n) || 0) + ' ' + t('DH');
 const fmtDate = (d) => (d ? d.split('-').reverse().join('/') : '—');
@@ -83,12 +84,12 @@ function shell(inner, active) {
       ${lk('', (admin ? t('Tableau de bord') : t('Mes projets')), 'home')}
       ${admin ? lk('membres', t('Responsables'), 'membres') + lk('activite', t('Activité récente'), 'activite') : ''}
     </nav>
+    <div class="langsw" role="group" aria-label="Langue"><span class="gl">🌐</span><button data-act="lang" class="${ar ? '' : 'on'}" ${ar ? '' : 'aria-current="true"'} lang="fr">FR</button><button data-act="lang" class="${ar ? 'on' : ''}" ${ar ? 'aria-current="true"' : ''} lang="ar">عربية</button></div>
     <div class="usermenu">
       <button class="ubtn" data-act="menu" aria-haspopup="true"><span class="av">${esc((who(ME.nom) || '?').trim().charAt(0).toUpperCase())}</span><span class="un">${U(who(ME.nom))}</span><span class="car">▾</span></button>
       <div class="udrop" hidden>
         <div class="uhead"><b>${U(who(ME.nom))}</b><small>${admin ? t('Bureau') : t('Responsable')}</small></div>
         ${admin ? '' : `<button data-act="compte">${t('Mon compte')}</button>`}
-        <button data-act="lang" lang="${ar ? 'fr' : 'ar'}">${ar ? 'Français' : 'العربية'}</button>
         <button data-act="logout" class="out">${t('Déconnexion')}</button>
       </div>
     </div></div></header>
@@ -124,7 +125,8 @@ function viewLogin(mode = 'connexion') {
       <button class="btn" style="width:100%;margin-top:1rem">${t('Créer mon compte')}</button>
       <p style="text-align:center;margin:.9rem 0 0">${t('Déjà un compte ?')} <button type="button" class="lien" data-act="loginmode" data-m="connexion">${t('Se connecter')}</button></p>`;
   else
-    form = `<label>${t('Mot de passe du bureau')}<input name="password" type="password" autocomplete="current-password" required></label>
+    form = `<label>${t('Votre nom')}<input name="nom" dir="auto" autocomplete="name" required maxlength="60"><span class="hint">${t('Il apparaîtra dans l’historique (décisions, remarques).')}</span></label>
+      <label>${t('Mot de passe du bureau')}<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="btn acc" style="width:100%;margin-top:1rem">${t('Accéder à tous les projets')}</button>`;
   $app.innerHTML = `
   <div class="login">
@@ -164,7 +166,7 @@ async function viewHome() {
     .map(
       (p) => `<button class="card projet" data-act="open" data-id="${p.id}">
       <div style="display:flex;justify-content:space-between;gap:.5rem;align-items:start"><h3>${U(p.titre)}</h3>${tagStatut(p.statut)}</div>
-      <div class="meta"><span>${esc(tv(p.categorie))}</span>${p.lieu ? `<span>📍 ${U(p.lieu)}</span>` : ''}${p.demande_statut === 'en_attente' ? `<span class="tag warn">⏳ ${t('Suppression demandée')}</span>` : ''}</div>
+      <div class="meta"><span>${esc(tv(p.categorie))}</span>${p.lieu ? `<span>📍 ${U(p.lieu)}</span>` : ''}${p.demande_statut === 'en_attente' ? `<span class="tag warn">⏳ ${t('Suppression demandée')}</span>` : ''}${p.non_lus ? `<span class="tag nonlu">💬 ${nlMsg(p.non_lus)}</span>` : ''}</div>
       ${progBar(p.progression)}
       <div class="meta"><span>${t('Activités : {n}', { n: p.nb_activites })}</span><span>${t('Documents : {n}', { n: p.nb_documents })}</span><span>${t('Mis à jour {ago}', { ago: ago(p.updated_at) })}</span></div>
     </button>`
@@ -188,6 +190,7 @@ function viewDashboard(projects) {
   const budget = projects.reduce((a, p) => a + (p.budget_prevu || 0), 0);
   const dep = projects.reduce((a, p) => a + (p.depenses || 0), 0);
   const pend = projects.filter((p) => p.demande_statut === 'en_attente');
+  const nouveaux = projects.filter((p) => p.non_lus > 0);
   const resps = [...new Set(projects.map((p) => p.proprietaire))].sort();
   const cats = [...new Set(projects.map((p) => p.categorie))].sort();
   const opt = (arr, cur) => arr.map((x) => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(tv(x))}</option>`).join('');
@@ -202,6 +205,7 @@ function viewDashboard(projects) {
       <div class="card stat"><b style="font-size:1.25rem;line-height:2.2rem">${money(dep)}</b><span>${t('Dépensé')}</span></div>
     </div>
     ${pend.length ? `<div class="card danger-card"><h3>🗑 ${t('Demandes de suppression en attente : {n}', { n: pend.length })}</h3><div class="liste">${pend.map((p) => `<button type="button" class="item as-btn" data-act="open" data-id="${p.id}"><span><b>${U(p.titre)}</b> · ${U(p.proprietaire)}</span><span class="tag bad">${t('Examiner')}</span></button>`).join('')}</div></div>` : ''}
+    ${nouveaux.length ? `<div class="card nonlu-card"><h3>💬 ${t('Nouveaux messages des responsables : {n}', { n: nouveaux.reduce((a, p) => a + p.non_lus, 0) })}</h3><div class="liste">${nouveaux.map((p) => `<button type="button" class="item as-btn" data-act="open" data-id="${p.id}" data-tab="commentaires"><span><b>${U(p.titre)}</b> · ${U(p.proprietaire)}</span><span class="tag nonlu">${nlMsg(p.non_lus)}</span></button>`).join('')}</div></div>` : ''}
     <div class="filtres">
       <input type="search" dir="auto" id="f-q" placeholder="${esc(t('Rechercher un projet…'))}" value="${esc(FILTRES.q)}" aria-label="${esc(t('Rechercher'))}">
       <select id="f-statut" aria-label="${esc(t('Statut'))}"><option value="">${t('Tous les statuts')}</option>${opt(ME.listes.statutsProjet, FILTRES.statut)}</select>
@@ -254,7 +258,7 @@ function drawTable() {
       return `<tr class="clic" data-act="open" data-id="${p.id}">
       <td data-l="${esc(t('Projet'))}"><b>${U(p.titre)}</b><br><span class="hint">${esc(tv(p.categorie))}</span></td>
       <td data-l="${esc(t('Responsable'))}">${U(p.proprietaire)}</td>
-      <td data-l="${esc(t('Statut'))}">${tagStatut(p.statut)}${p.demande_statut === 'en_attente' ? `<br><span class="tag bad">${t('Suppression demandée')}</span>` : ''}</td>
+      <td data-l="${esc(t('Statut'))}">${tagStatut(p.statut)}${p.demande_statut === 'en_attente' ? `<br><span class="tag bad">${t('Suppression demandée')}</span>` : ''}${p.non_lus ? `<br><span class="tag nonlu">💬 ${p.non_lus}</span>` : ''}</td>
       <td data-l="${esc(t('Avancement'))}">${progBar(p.progression, false)}<span class="hint">${p.progression} %</span></td>
       <td data-l="${esc(t('Budget'))}" class="${over ? 'neg' : ''}">${money(p.depenses)} / ${p.budget_prevu ? money(p.budget_prevu) : '—'}</td>
       <td data-l="${esc(t('Mise à jour'))}">${ago(p.updated_at)}${stale ? `<br><span class="tag warn">${t('À relancer')}</span>` : ''}</td></tr>`;
@@ -262,7 +266,48 @@ function drawTable() {
     .join('')}</tbody></table></div>`;
 }
 
+/* Réduit les grosses photos (téléphone) avant l'envoi, pour tenir dans la limite de taille */
+async function shrinkImages(fd) {
+  for (const [k, v] of [...fd.entries()]) {
+    if (!(v instanceof File) || !/^image\/(jpeg|png|webp)$/.test(v.type) || v.size < 700 * 1024) continue;
+    try {
+      const bmp = await createImageBitmap(v);
+      const sc = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * sc);
+      cv.height = Math.round(bmp.height * sc);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.8));
+      if (blob && blob.size < v.size) fd.set(k, new File([blob], v.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }));
+    } catch {
+      /* on envoie l'original */
+    }
+  }
+  return fd;
+}
+
 /* ---------- Projet ---------- */
+const FLAB = { type: 'Type', libelle: 'Libellé', categorie: 'Catégorie', montant: 'Montant', date: 'Date', justificatif: 'Référence du justificatif', justificatif_url: 'Lien du justificatif', nom_fichier: 'Pièce' };
+function auditHtml(list) {
+  if (!list.length) return '';
+  const fv = (c) => (c.k === 'montant' ? (c.v == null ? '—' : money(c.v)) : c.k === 'type' ? esc(tv(c.v === 'depense' ? 'Dépense' : 'Recette')) : c.v == null ? '—' : U(c.v));
+  const rows = list
+    .map((a) => {
+      const base = a.apres || a.avant || {};
+      let detail = '';
+      if (a.action === 'Modifiée') {
+        detail = (a.changes || []).map((c) => `<li><b>${t(FLAB[c.k] || c.k)}</b> : <del>${fv({ k: c.k, v: c.av })}</del> → <ins>${fv({ k: c.k, v: c.ap })}</ins></li>`).join('');
+        detail = detail ? `<ul>${detail}</ul>` : '';
+      } else {
+        detail = `<span class="hint">${base.type === 'recette' ? '+' : '−'} ${money(base.montant)}</span>`;
+      }
+      const old = a.ancienne_piece ? ` <a href="/api/files/ancienne/${a.id}" target="_blank" rel="noopener">📎 ${t('Ancienne pièce')}</a>` : '';
+      return `<div class="item"><div class="corps"><div class="meta"><span class="tag ${a.action === 'Supprimée' ? 'bad' : a.action === 'Modifiée' ? 'warn' : 'ok'}">${t(a.action)}</span><b>${U(base.libelle || '')}</b><span>${U(who(a.acteur))}</span><span>${fmtDT(a.created_at)}</span></div>${detail}${old}</div></div>`;
+    })
+    .join('');
+  return `<details class="audit noprint"><summary>🛡 ${t('Historique des opérations financières ({n})', { n: list.length })}</summary><p class="hint">${t('Chaque ajout, modification ou suppression est conservé avec les anciennes valeurs. Une opération supprimée est retirée des totaux mais reste visible ici.')}</p><div class="liste">${rows}</div></details>`;
+}
+
 function justifCell(x) {
   const l = [];
   if (x.fichier) l.push(`<a href="/api/files/finance/${x.id}" target="_blank" rel="noopener">📎 ${t('Voir la pièce')}</a>`);
@@ -282,7 +327,10 @@ const TABS = [
   ['commentaires', 'Remarques du bureau'],
 ];
 
+let PENDING_TAB = null;
 async function viewProject(id, tab) {
+  if (!tab && PENDING_TAB) tab = PENDING_TAB;
+  PENDING_TAB = null;
   if (!CUR || CUR.id !== id) CUR = { id, tab: 'fiche', D: null };
   if (tab && TABS.some((x) => x[0] === tab)) CUR.tab = tab;
   CUR.D = await api('GET', '/projects/' + id);
@@ -323,13 +371,17 @@ function drawProject() {
     </div>
     ${banner}
     <div class="tabs noprint" role="tablist">${TABS.map(
-      ([k, lab]) => `<button role="tab" class="${CUR.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${t(lab)}${counts[k] ? `<span class="n">${counts[k]}</span>` : ''}</button>`
+      ([k, lab]) => `<button role="tab" class="${CUR.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${t(lab)}${counts[k] ? `<span class="n">${counts[k]}</span>` : ''}${k === 'commentaires' && D.non_lus ? `<span class="n nonlu">💬 ${D.non_lus}</span>` : ''}</button>`
     ).join('')}</div>
     <section class="panneau">${panel(CUR.tab, D, canEdit)}</section>`,
     'home'
   );
   window.scrollTo(0, 0);
   if (CUR.tab === 'commentaires') {
+    if (D.non_lus) {
+      D.non_lus = 0; // le badge disparaît au prochain affichage
+      api('POST', `/projects/${CUR.id}/lu`).catch(() => {});
+    }
     const cl = document.querySelector('.chat-list');
     if (cl) cl.scrollTop = cl.scrollHeight;
     const cp = document.querySelector('.chat-compose');
@@ -395,7 +447,8 @@ function panel(tab, D, canEdit) {
           ${canEdit ? `<td>${actions('finances', x.id)}</td>` : ''}</tr>`
             )
             .join('')}</tbody></table></div>`
-        : empty(t('Aucune opération enregistrée.')))
+        : empty(t('Aucune opération enregistrée.'))) +
+      auditHtml(D.finances_audit || [])
     );
   }
 
@@ -464,7 +517,7 @@ function panel(tab, D, canEdit) {
       return (
         sep +
         `<div class="msg ${mine ? 'mine' : 'other'} ${bureau ? 'bureau' : 'resp'}">
-          <div class="msg-head"><span class="tag ${bureau ? 'acc' : 'ok'}">${bureau ? t('Bureau') : t('Responsable')}</span><b>${U(who(c.auteur))}</b><time>${dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</time>
+          <div class="msg-head"><span class="tag ${bureau ? 'acc' : 'ok'}">${bureau ? t('Bureau') : t('Responsable')}</span><b>${U(String(c.auteur || '').replace(/^Bureau · /, ''))}</b><time>${dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</time>
           ${ME.role === 'admin' || mine ? `<button type="button" class="msg-del noprint" data-act="del" data-sec="commentaires" data-id="${c.id}" title="${esc(t('Supprimer'))}" aria-label="${esc(t('Supprimer'))}">✕</button>` : ''}</div>
           <div class="msg-body" dir="auto">${esc(c.texte)}</div></div>`
       );
@@ -507,10 +560,10 @@ function openModal(title, fields, submitLabel, onSubmit, extraHtml = '') {
   document.body.appendChild(ov);
   const form = ov.querySelector('form');
   const err = ov.querySelector('.erreur');
-  ov.addEventListener('mousedown', (e) => {
-    if (e.target === ov) closeModal();
-  });
-  form.querySelector('[data-close]').onclick = closeModal;
+  // Une fenêtre qui contient une saisie ne se ferme pas par un clic à côté ; Échap ou Annuler demandent confirmation.
+  form.addEventListener('input', () => (ov.dataset.dirty = '1'));
+  form.addEventListener('change', () => (ov.dataset.dirty = '1'));
+  form.querySelector('[data-close]').onclick = () => tryClose();
   const first = form.querySelector('input,select,textarea');
   if (first) first.focus();
   form.addEventListener('submit', async (e) => {
@@ -520,7 +573,7 @@ function openModal(title, fields, submitLabel, onSubmit, extraHtml = '') {
     btn.disabled = true;
     err.classList.add('hidden');
     try {
-      await onSubmit(new FormData(form));
+      await onSubmit(await shrinkImages(new FormData(form)));
       closeModal();
     } catch (ex) {
       if (ex.status === 401) return sessionExpired();
@@ -531,7 +584,13 @@ function openModal(title, fields, submitLabel, onSubmit, extraHtml = '') {
   });
 }
 const closeModal = () => document.querySelectorAll('.overlay').forEach((o) => o.remove());
-document.addEventListener('keydown', (e) => e.key === 'Escape' && closeModal());
+function tryClose() {
+  const ov = document.querySelector('.overlay');
+  if (!ov) return;
+  if (ov.dataset.dirty && !confirm(t('Fermer sans enregistrer ? Ce que vous avez saisi sera perdu.'))) return;
+  closeModal();
+}
+document.addEventListener('keydown', (e) => e.key === 'Escape' && tryClose());
 
 const fdObj = (fd) => Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === 'string'));
 
@@ -581,7 +640,7 @@ const SEC = {
       { n: 'categorie', l: t('Catégorie'), v: x.categorie, h: t('Ex. : matériel, transport, formation, subvention…') },
       { n: 'justificatif', l: t('Référence du justificatif'), v: x.justificatif, h: t('N° de chèque, de facture, de reçu…') },
       ...(ME.fichiers
-        ? [{ n: 'file', l: t('Pièce justificative (chèque, facture, reçu…) *'), t: 'file', r: !x.fichier && !x.justificatif_url, h: x.fichier ? t('Un fichier est déjà joint. Choisissez-en un nouveau seulement pour le remplacer.') : t('Photo ou scan : PDF, image… (15 Mo max)') }]
+        ? [{ n: 'file', l: t('Pièce justificative (chèque, facture, reçu…) *'), t: 'file', r: !x.fichier && !x.justificatif_url, h: x.fichier ? t('Un fichier est déjà joint. Choisissez-en un nouveau seulement pour le remplacer.') : t('Photo ou scan : PDF, image… ({n} Mo max)', { n: ME.max_mb }) }]
         : [{ n: 'justificatif_url', l: t('Lien vers la pièce justificative *'), t: 'url', r: !x.justificatif_url, v: x.justificatif_url, h: t('Le stockage de fichiers n’est pas activé : collez un lien (Google Drive…).') }]),
     ],
   },
@@ -608,11 +667,15 @@ const ACT = {
   async loginmode(el) {
     viewLogin(el.dataset.m);
   },
+  reload() {
+    location.reload();
+  },
   menu(el) {
     const d = el.parentNode.querySelector('.udrop');
     d.hidden = !d.hidden;
   },
-  async lang() {
+  async lang(el) {
+    if (el && el.classList.contains('on')) return;
     setLangPref(getLang() === 'ar' ? 'fr' : 'ar');
     closeModal();
     const rm = location.hash.match(/^#\/reinitialiser\/(.+)$/);
@@ -631,6 +694,7 @@ const ACT = {
   },
   open(el) {
     CUR = null;
+    PENDING_TAB = el.dataset.tab || null;
     location.hash = '#/projet/' + el.dataset.id;
   },
   tab(el) {
@@ -771,10 +835,11 @@ const ACT = {
       }
     );
   },
-  async deluser(el) {
-    if (!confirm(t('Supprimer le compte de {nom} ET tous ses projets ? Action irréversible.', { nom: el.dataset.nom }))) return;
-    await api('DELETE', '/users/' + el.dataset.id);
-    toast(t('Compte supprimé.'));
+  async toggleactif(el) {
+    const to = el.dataset.to === '1';
+    if (!to && !confirm(t('Désactiver le compte de {nom} ? Cette personne ne pourra plus se connecter, mais ses projets et ses données sont conservés.', { nom: el.dataset.nom }))) return;
+    await api('POST', `/users/${el.dataset.id}/actif`, { actif: to });
+    toast(to ? t('Compte réactivé.') : t('Compte désactivé.'));
     viewMembers();
   },
 };
@@ -788,7 +853,7 @@ function docModal(item) {
     { n: 'type', l: t('Type de document'), t: 'select', o: opts(L.typesDoc), v: item?.type || 'Autre' },
     { n: 'url', l: t('Lien (Google Drive, OneDrive…)'), t: 'url', v: item?.url, r: !ME.fichiers && !hasFile, h: ME.fichiers || hasFile ? t('Facultatif si un fichier est joint.') : t('Le lien doit permettre à l’équipe et au bureau d’ouvrir le document.') },
   ];
-  if (!editing && ME.fichiers) fields.push({ n: 'file', l: t('Ou déposer un fichier (15 Mo max)'), t: 'file', h: t('PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP.') });
+  if (!editing && ME.fichiers) fields.push({ n: 'file', l: t('Ou déposer un fichier ({n} Mo max)', { n: ME.max_mb }), t: 'file', h: t('PDF, images, Word, Excel, PowerPoint, texte, CSV, ZIP.') });
   const extra = !editing && ME.fichiers ? `<p class="hint">${t('Ajoutez un fichier, un lien, ou les deux : au moins l’un des deux est obligatoire.')}</p>` : '';
   openModal(editing ? t('Modifier le document') : t('Ajouter un document'), fields, editing ? t('Enregistrer') : t('Ajouter'), async (fd) => {
     const file = fd.get('file');
@@ -819,8 +884,8 @@ async function viewMembers() {
     `<div class="bar"><div><h1>${t('Responsables de projet')}</h1><p>${t('{n} compte(s) créé(s) avec le code d’accès.', { n: users.length })}</p></div></div>
     ${users.length ? `<div class="scroll"><table class="tbl resp"><thead><tr><th>${t('Nom')}</th><th>${t('E-mail')}</th><th>${t('Projets')}</th><th>${t('Inscrit le')}</th><th></th></tr></thead><tbody>${users
       .map(
-        (u) => `<tr><td data-l="${esc(t('Nom'))}"><b>${U(u.nom)}</b></td><td data-l="${esc(t('E-mail'))}">${LTR(u.email)}</td><td data-l="${esc(t('Projets'))}">${u.nb_projets}</td><td data-l="${esc(t('Inscrit le'))}">${fmtDate(u.created_at.slice(0, 10))}</td>
-      <td><div class="act"><button class="btn sec sm" data-act="resetpw" data-id="${u.id}" data-nom="${esc(u.nom)}">${t('Mot de passe')}</button> <button class="btn danger sm" data-act="deluser" data-id="${u.id}" data-nom="${esc(u.nom)}">${t('Supprimer')}</button></div></td></tr>`
+        (u) => `<tr><td data-l="${esc(t('Nom'))}"><b>${U(u.nom)}</b>${u.actif ? '' : ` <span class="tag bad">${t('Désactivé')}</span>`}</td><td data-l="${esc(t('E-mail'))}">${LTR(u.email)}</td><td data-l="${esc(t('Projets'))}">${u.nb_projets}</td><td data-l="${esc(t('Inscrit le'))}">${fmtDate(u.created_at.slice(0, 10))}</td>
+      <td><div class="act"><button class="btn sec sm" data-act="resetpw" data-id="${u.id}" data-nom="${esc(u.nom)}">${t('Mot de passe')}</button> <button class="btn ${u.actif ? 'danger' : 'sec'} sm" data-act="toggleactif" data-id="${u.id}" data-nom="${esc(u.nom)}" data-to="${u.actif ? 0 : 1}">${u.actif ? t('Désactiver') : t('Réactiver')}</button></div></td></tr>`
       )
       .join('')}</tbody></table></div>` : `<div class="card vide">${t('Personne ne s’est encore inscrit.')}</div>`}`,
     'membres'
@@ -935,7 +1000,7 @@ async function render() {
       location.hash = '#/';
       return;
     }
-    $app.innerHTML = `<div class="login"><div class="card"><h2>${t('Oups')}</h2><p>${esc(ex.message)}</p><button class="btn" onclick="location.reload()">${t('Recharger')}</button></div></div>`;
+    $app.innerHTML = `<div class="login"><div class="card"><h2>${t('Oups')}</h2><p>${esc(ex.message)}</p><button class="btn" data-act="reload">${t('Recharger')}</button></div></div>`;
   }
 }
 window.addEventListener('hashchange', render);

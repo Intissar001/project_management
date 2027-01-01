@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   hash TEXT NOT NULL,
   salt TEXT NOT NULL,
+  iter INTEGER NOT NULL DEFAULT 100000,
+  actif INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
 
@@ -60,6 +62,13 @@ CREATE TABLE IF NOT EXISTS finances (
   montant REAL NOT NULL,
   date TEXT,
   justificatif TEXT,
+  justificatif_url TEXT,
+  r2_key TEXT,
+  nom_fichier TEXT,
+  taille INTEGER,
+  mime TEXT,
+  supprime_at TEXT,
+  supprime_par TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_finances_project ON finances(project_id);
@@ -126,3 +135,72 @@ CREATE TABLE IF NOT EXISTS tentatives (
   ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tentatives_ip ON tentatives(ip, ts);
+
+-- Réinitialisation du mot de passe par e-mail
+CREATE TABLE IF NOT EXISTS reset_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at INTEGER NOT NULL,
+  used INTEGER DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reset_user ON reset_tokens(user_id);
+
+-- Demandes de suppression de projet (à approuver par le bureau)
+CREATE TABLE IF NOT EXISTS demandes_suppression (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  motif TEXT NOT NULL,
+  statut TEXT NOT NULL,
+  note_bureau TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_demandes_project ON demandes_suppression(project_id);
+
+-- Sessions (révocables : déconnexion, changement de mot de passe, désactivation)
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER,
+  role TEXT NOT NULL,
+  nom TEXT,
+  fp TEXT,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+-- Journal des opérations financières (anciennes et nouvelles valeurs, jamais effacé)
+CREATE TABLE IF NOT EXISTS finances_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  finance_id INTEGER NOT NULL,
+  project_id INTEGER NOT NULL,
+  acteur TEXT,
+  action TEXT NOT NULL,
+  avant TEXT,
+  apres TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fin_audit_project ON finances_audit(project_id);
+
+-- Remarques lues (par le bureau / par le responsable)
+CREATE TABLE IF NOT EXISTS lectures (
+  project_id INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  last_id INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (project_id, role)
+);
+
+-- Stockage des fichiers dans D1 (gratuit, sans carte bancaire)
+CREATE TABLE IF NOT EXISTS fichiers_meta (
+  cle TEXT PRIMARY KEY,
+  taille INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fichiers_data (
+  cle TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (cle, n)
+);
