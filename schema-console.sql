@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT NOT NULL, email TEXT NOT NULL UNIQUE, hash TEXT NOT NULL, salt TEXT NOT NULL, iter INTEGER NOT NULL DEFAULT 100000, actif INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, titre TEXT NOT NULL, categorie TEXT, statut TEXT DEFAULT 'En préparation', description TEXT, objectifs TEXT, public_cible TEXT, beneficiaires_prevus INTEGER, beneficiaires_atteints INTEGER, lieu TEXT, date_debut TEXT, date_fin TEXT, budget_prevu REAL, source_financement TEXT, partenaires TEXT, responsable TEXT, contact TEXT, indicateurs TEXT, risques TEXT, progression INTEGER DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (rappel_at TEXT, id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, titre TEXT NOT NULL, categorie TEXT, statut TEXT DEFAULT 'En préparation', description TEXT, objectifs TEXT, public_cible TEXT, beneficiaires_prevus INTEGER, beneficiaires_atteints INTEGER, lieu TEXT, date_debut TEXT, date_fin TEXT, budget_prevu REAL, source_financement TEXT, partenaires TEXT, responsable TEXT, contact TEXT, indicateurs TEXT, risques TEXT, progression INTEGER DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_projects_user ON projects(user_id);
 CREATE TABLE IF NOT EXISTS activites (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, titre TEXT NOT NULL, description TEXT, statut TEXT, date_debut TEXT, date_fin TEXT, lieu TEXT, participants INTEGER, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_activites_project ON activites(project_id);
@@ -27,3 +27,4 @@ CREATE INDEX IF NOT EXISTS idx_fin_audit_project ON finances_audit(project_id);
 CREATE TABLE IF NOT EXISTS lectures (project_id INTEGER NOT NULL, role TEXT NOT NULL, last_id INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project_id, role));
 CREATE TABLE IF NOT EXISTS fichiers_meta (cle TEXT PRIMARY KEY, taille INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fichiers_data (cle TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (cle, n));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_titre ON projects(titre COLLATE NOCASE);

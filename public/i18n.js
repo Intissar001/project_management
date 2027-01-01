@@ -10,6 +10,17 @@
 
   /* ---------- Textes de l'interface ---------- */
   var AR = {
+    'Bilan': 'الحصيلة',
+    'Mises à jour': 'المستجدات',
+    'Dernières mises à jour': 'آخر المستجدات',
+    'Projets sans mise à jour depuis {n} h': 'مشاريع بدون تحديث منذ {n} ساعة',
+    'Un projet porte déjà ce nom. Choisissez un autre titre.': 'يوجد مشروع بنفس الاسم. اختر عنوانًا آخر.',
+    'Bilan d’activité': 'حصيلة الأنشطة',
+    'Généré le {d}': 'أُنجز في {d}',
+    'Informations': 'معلومات',
+    'Dépenses': 'المصاريف',
+    'Recettes': 'المداخيل',
+    'Solde': 'الرصيد',
     'Votre nom': 'اسمك',
     'Il apparaîtra dans l’historique (décisions, remarques).': 'سيظهر في السجل (القرارات والملاحظات).',
     'Désactivé': 'معطّل',

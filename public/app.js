@@ -157,6 +157,13 @@ function viewReset(token) {
     </div></div>`;
 }
 
+/* ---------- Rappels ---------- */
+function rappels(projects) {
+  const h = ME.rappelHeures || 7;
+  const l = projects.filter((p) => ['En cours', 'En préparation'].includes(p.statut) && Date.now() - new Date(p.updated_at) >= h * 3600000);
+  return l.length ? `<div class="card rappel noprint"><h3>🔔 ${t('Projets sans mise à jour depuis {n} h', { n: h })}</h3><div class="liste">${l.map((p) => `<button type="button" class="item as-btn" data-act="open" data-id="${p.id}"><b>${U(p.titre)}</b><span>${ago(p.updated_at)}</span></button>`).join('')}</div></div>` : '';
+}
+
 /* ---------- Accueil ---------- */
 async function viewHome() {
   const { projects } = await api('GET', '/projects');
@@ -175,6 +182,7 @@ async function viewHome() {
   shell(
     `<div class="bar"><div><h1>${t('Mes projets')}</h1><p>${t('Vous seul(e) et le bureau voyez ces projets.')}</p></div>
       <button class="btn acc" data-act="newproject">${t('+ Nouveau projet')}</button></div>
+    ${rappels(projects)}
     ${projects.length ? `<div class="grid g-projets">${cartes}</div>` : `<div class="card vide"><h2>${t('Aucun projet pour l’instant')}</h2><p>${t('Créez votre premier projet pour remplir sa fiche technique, suivre ses activités et son budget.')}</p><button class="btn acc" data-act="newproject">${t('+ Créer mon projet')}</button></div>`}`,
     'home'
   );
@@ -205,6 +213,7 @@ function viewDashboard(projects) {
       <div class="card stat"><b style="font-size:1.25rem;line-height:2.2rem">${money(dep)}</b><span>${t('Dépensé')}</span></div>
     </div>
     ${pend.length ? `<div class="card danger-card"><h3>🗑 ${t('Demandes de suppression en attente : {n}', { n: pend.length })}</h3><div class="liste">${pend.map((p) => `<button type="button" class="item as-btn" data-act="open" data-id="${p.id}"><span><b>${U(p.titre)}</b> · ${U(p.proprietaire)}</span><span class="tag bad">${t('Examiner')}</span></button>`).join('')}</div></div>` : ''}
+    ${rappels(projects)}
     ${nouveaux.length ? `<div class="card nonlu-card"><h3>💬 ${t('Nouveaux messages des responsables : {n}', { n: nouveaux.reduce((a, p) => a + p.non_lus, 0) })}</h3><div class="liste">${nouveaux.map((p) => `<button type="button" class="item as-btn" data-act="open" data-id="${p.id}" data-tab="commentaires"><span><b>${U(p.titre)}</b> · ${U(p.proprietaire)}</span><span class="tag nonlu">${nlMsg(p.non_lus)}</span></button>`).join('')}</div></div>` : ''}
     <div class="filtres">
       <input type="search" dir="auto" id="f-q" placeholder="${esc(t('Rechercher un projet…'))}" value="${esc(FILTRES.q)}" aria-label="${esc(t('Rechercher'))}">
@@ -318,12 +327,12 @@ function justifCell(x) {
 }
 
 const TABS = [
-  ['fiche', 'Fiche technique'],
+  ['bilan', 'Bilan'],
   ['activites', 'Activités'],
   ['finances', 'Finances'],
   ['documents', 'Documents'],
   ['equipe', 'Équipe'],
-  ['journal', 'Suivi'],
+  ['journal', 'Mises à jour'],
   ['commentaires', 'Remarques du bureau'],
 ];
 
@@ -331,7 +340,7 @@ let PENDING_TAB = null;
 async function viewProject(id, tab) {
   if (!tab && PENDING_TAB) tab = PENDING_TAB;
   PENDING_TAB = null;
-  if (!CUR || CUR.id !== id) CUR = { id, tab: 'fiche', D: null };
+  if (!CUR || CUR.id !== id) CUR = { id, tab: 'bilan', D: null };
   if (tab && TABS.some((x) => x[0] === tab)) CUR.tab = tab;
   CUR.D = await api('GET', '/projects/' + id);
   drawProject();
@@ -390,6 +399,7 @@ function drawProject() {
 }
 
 function panel(tab, D, canEdit) {
+  if (tab === 'bilan') return bilanHtml(D);
   const add = (sec, txt) => (canEdit ? `<button class="btn" data-act="add" data-sec="${sec}">+ ${txt}</button>` : '');
   const head = (title, btn) => `<div class="bar noprint"><h2>${title}</h2>${btn}</div>`;
   const actions = (sec, id, edit = true) =>
@@ -398,7 +408,7 @@ function panel(tab, D, canEdit) {
   const arrow = isAr() ? '←' : '→';
   const p = D.project;
 
-  if (tab === 'fiche') {
+  if (tab === 'bilan') {
     const f = (l, v, large) => `<div class="${large ? 'large' : ''}"><dt>${t(l)}</dt><dd dir="auto">${val(v)}</dd></div>`;
     return `<div class="card"><dl class="fiche">
       ${f('Description', p.description, 1)}${f('Objectifs', p.objectifs, 1)}
@@ -487,7 +497,7 @@ function panel(tab, D, canEdit) {
 
   if (tab === 'journal') {
     return (
-      head(t('Journal de suivi'), canEdit ? `<button class="btn" data-act="progress">${t('+ Ajouter une mise à jour')}</button>` : '') +
+      head(t('Mises à jour'), canEdit ? `<button class="btn" data-act="progress">${t('+ Ajouter une mise à jour')}</button>` : '') +
       (D.journal.length
         ? `<div class="liste">${D.journal
             .map(
@@ -601,6 +611,13 @@ function sessionExpired() {
 }
 
 function projectFields(p = {}) {
+  const OBL = ['description', 'objectifs', 'public_cible', 'beneficiaires_prevus', 'lieu', 'date_debut', 'date_fin', 'budget_prevu', 'responsable', 'contact'];
+  return champsProjet(p).map((f) => {
+    const m = (c) => (OBL.includes(c.n) ? { ...c, r: 1, l: c.l + ' *' } : c);
+    return f.cols ? { cols: f.cols.map(m) } : m(f);
+  });
+}
+function champsProjet(p) {
   const L = ME.listes;
   return [
     { n: 'titre', l: t('Titre du projet *'), r: 1, v: p.titre, max: 200 },

@@ -39,19 +39,19 @@ const PROJECT_SPEC = {
   titre: { t: 's', max: 200, req: 1, label: 'Titre du projet' },
   categorie: { t: 'e', en: CATEGORIES, def: 'Autre', label: 'Catégorie' },
   statut: { t: 'e', en: STATUTS_PROJET, def: 'En préparation', label: 'Statut' },
-  description: { t: 's', max: 4000, label: 'Description' },
-  objectifs: { t: 's', max: 4000, label: 'Objectifs' },
-  public_cible: { t: 's', max: 500, label: 'Public cible' },
-  beneficiaires_prevus: { t: 'i', max: 10000000, label: 'Bénéficiaires prévus' },
+  description: { req: 1, t: 's', max: 4000, label: 'Description' },
+  objectifs: { req: 1, t: 's', max: 4000, label: 'Objectifs' },
+  public_cible: { req: 1, t: 's', max: 500, label: 'Public cible' },
+  beneficiaires_prevus: { req: 1, t: 'i', max: 10000000, label: 'Bénéficiaires prévus' },
   beneficiaires_atteints: { t: 'i', max: 10000000, label: 'Bénéficiaires atteints' },
-  lieu: { t: 's', max: 300, label: 'Lieu' },
-  date_debut: { t: 'd', label: 'Date de début' },
-  date_fin: { t: 'd', label: 'Date de fin' },
-  budget_prevu: { t: 'n', min: 0, label: 'Budget prévu' },
+  lieu: { req: 1, t: 's', max: 300, label: 'Lieu' },
+  date_debut: { req: 1, t: 'd', label: 'Date de début' },
+  date_fin: { req: 1, t: 'd', label: 'Date de fin' },
+  budget_prevu: { req: 1, t: 'n', min: 0, label: 'Budget prévu' },
   source_financement: { t: 's', max: 500, label: 'Sources de financement' },
   partenaires: { t: 's', max: 1000, label: 'Partenaires' },
-  responsable: { t: 's', max: 200, label: 'Responsable du projet' },
-  contact: { t: 's', max: 200, label: 'Contact' },
+  responsable: { req: 1, t: 's', max: 200, label: 'Responsable du projet' },
+  contact: { req: 1, t: 's', max: 200, label: 'Contact' },
   indicateurs: { t: 's', max: 3000, label: 'Indicateurs de réussite' },
   risques: { t: 's', max: 3000, label: 'Risques et difficultés' },
   progression: { t: 'i', max: 100, def: 0, label: 'Progression' },
@@ -431,7 +431,7 @@ async function sha256hex(str) {
 const escH = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mailReady = (env) => !!(env.MAIL_FROM && (env.BREVO_API_KEY || env.RESEND_API_KEY));
 
-async function sendMail(env, { to, toName, subject, html, text }) {
+export async function sendMail(env, { to, toName, subject, html, text }) {
   const fromName = env.MAIL_FROM_NAME || 'Nissae Souss';
   let res;
   if (env.BREVO_API_KEY) {
@@ -513,6 +513,14 @@ SELECT p.*, u.nom AS proprietaire, u.actif AS proprietaire_actif,
  (SELECT statut FROM demandes_suppression q WHERE q.project_id=p.id ORDER BY q.id DESC LIMIT 1) AS demande_statut
 FROM projects p JOIN users u ON u.id=p.user_id`;
 };
+
+// Titre unique : sans tenir compte des majuscules, accents et espaces
+const cle = (x) => String(x).normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u065f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+async function titrePris(env, titre, sauf = 0) {
+  const { results } = await env.DB.prepare('SELECT titre FROM projects WHERE id<>?').bind(sauf).all();
+  return results.some((p) => cle(p.titre) === cle(titre));
+}
+const DOUBLON = 'Un projet porte déjà ce nom. Choisissez un autre titre.';
 
 /* ---------- Gestionnaire principal ---------- */
 /* ---------- Stockage de fichiers alternatif gratuit : Supabase Storage ---------- */
@@ -722,6 +730,7 @@ export async function onRequest(context) {
       return json({
         role: s.role,
         nom: s.nom,
+        rappelHeures: Number(env.RAPPEL_HEURES) || 7,
         fichiers: !!env.FILES,
         max_mb: Math.round((env.FILES?.max || MAX_FILE) / 1048576),
         listes: { categories: CATEGORIES, statutsProjet: STATUTS_PROJET, statutsActivite: STATUTS_ACTIVITE, typesDoc: TYPES_DOC },
@@ -824,6 +833,7 @@ export async function onRequest(context) {
         if (v.error) return fail(400, v.error);
         const de = checkDates(v.data);
         if (de) return fail(400, de);
+        if (await titrePris(env, v.data.titre)) return fail(409, DOUBLON);
         const keys = Object.keys(v.data);
         const t = now();
         const r = await env.DB.prepare(
@@ -894,6 +904,7 @@ export async function onRequest(context) {
         if (de) return fail(400, de);
         const keys = Object.keys(v.data);
         if (!keys.length) return fail(400, 'Aucune modification.');
+        if (v.data.titre && (await titrePris(env, v.data.titre, project.id))) return fail(409, DOUBLON);
         await env.DB.prepare(`UPDATE projects SET ${keys.map((k) => `${k}=?`).join(',')}, updated_at=? WHERE id=?`)
           .bind(...keys.map((k) => v.data[k]), now(), project.id)
           .run();
