@@ -10,8 +10,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "nissae-suivi",
-      "database_id": "f79c7480-1cc1-4ca9-9dd2-8f16ba21e882"
+      "database_name": "nissae-suivi-v2",
+      "database_id": "33e8e28e-a1d8-468d-a790-efa703e2c7be"
     }
   ]
 }
